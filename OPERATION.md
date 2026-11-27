@@ -419,6 +419,8 @@ python -m core.hurst_study fetch 2415 2025-09-02                              # 
 
 ### 破產機率驗證
 
+（前端〈風險〉面板 2026-11-24 已拿掉；下面的 API 與 CLI 還在、可以照常用。）
+
 ```bash
 # 用 scalp 目前參數試算（不給 capital = 帳戶權益）。win_rate 是「假設」的勝率，不是實測
 curl 'http://100.127.125.13:8002/api/risk/ruin?win_rate=0.65&tp_pts=20&sl_pts=60&cost_pts=2' | python3 -m json.tool
@@ -910,6 +912,11 @@ npm run dev
 cd frontend
 npm run build && npm run start
 ```
+
+**build／start 出現 `Failed to load next.config.ts … SyntaxError: Unexpected token 'export'`**（2026-11-24 實際發生）：你的終端機抓到的 `node` 是 Homebrew 的 21.7.1（`which -a node` 看順序；nvm 的 22.11.0、`/usr/local` 的 24.15.0 都沒問題）。
+現在設定檔是 `frontend/next.config.mjs`（Node 直接讀，不需要轉譯 TypeScript），任何 Node ≥ 20.9 都能 build；舊的 `next.config.ts` 在 Node 21 上會壞。
+另外 `@next/swc-darwin-arm64` 的 `.node` 執行檔沒有裝（資料夾裡只有說明檔），所以每次 build 都會印兩行「not installed」警告——Next 會自己退回 wasm，**不是錯誤**，build 照樣成功。
+launchd 起前端用的是 nvm 的 22.11.0（`deploy/launchd/` 的 PATH 寫死），所以自動啟動的前端不受影響；只有你手動在終端機 build 才會碰到。
 
 ---
 

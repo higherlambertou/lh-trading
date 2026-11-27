@@ -378,43 +378,6 @@ export interface Replay {
   validation?: ReplayValidation;
 }
 
-// 破產機率驗證
-export interface RuinPoint {
-  capital: number;
-  ruin_prob: number;                  // n_trades 筆內破產的比例（蒙地卡羅）
-  lundberg: number;                   // 無限期破產機率上界
-  formula: number | null;             // 賺賠對稱且無成本時的公式值
-  median_first_ruin_trade: number | null;
-  drawdown_p95: number;
-  survivor_median_end: number | null;
-  n_trades: number;
-  n_paths: number;
-}
-
-export interface RuinReport {
-  inputs: {
-    capital: number; win_rate: number; win: number; loss: number; cost: number;
-    n_trades: number; n_paths: number; ruin_level: number; source: string;
-  };
-  per_trade: {
-    win: number; loss: number; cost: number; payoff: number | null;
-    breakeven_win_rate: number; expectancy: number; expectancy_pct_of_capital: number | null;
-    baseline_win_rate?: number;       // 無技巧基準勝率（隨機進場）＝ 停損 ÷ (停利 + 停損)
-    edge_needed?: number;             // 兩平勝率 − 基準：進場至少要比隨機多出的優勢（0.025 ＝ 2.5 個百分點）
-  };
-  ruin: Record<string, RuinPoint>;    // "0.5x" | "1x" | "2x"
-  capacity: { affordable_losses: number | null; expected_longest_losing_streak: number };
-  grid: { win_rate: number; expectancy: number; "0.5x": number; "1x": number; "2x": number }[];
-  history: null | {
-    n: number; win_rate: number; avg_win: number; avg_loss: number; payoff: number | null;
-    expectancy: number; total: number; worst_trade: number;
-    longest_losing_streak: number; longest_losing_streak_loss: number;
-  };
-  history_used: boolean;
-  history_note: string | null;
-  defaults: { capital_from_equity: boolean; equity: number | null; win_rate_from_baseline?: boolean };
-}
-
 // ─── API client ───────────────────────────────────────────────────
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -432,8 +395,6 @@ export const api = {
     // 口數試算（只顯示）：停損點數與打算下的口數 → 最多幾口、已佔用風險；只讀後端記憶體
     size: (contract: string, stopPts: number, qty?: number) =>
       req<Size>(`/risk/size?contract=${encodeURIComponent(contract)}&stop_pts=${stopPts}${qty ? `&qty=${qty}` : ""}`),
-    ruin: (q: Record<string, string | number | boolean>) =>
-      req<RuinReport>(`/risk/ruin?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`),
   },
   market: {
     state: () => req<MarketState>("/market/state"),

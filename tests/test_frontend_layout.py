@@ -105,7 +105,7 @@ def test_quote_bar_keeps_a_fixed_order():
 # ── 2026-11-12：說明開關、表格可橫捲、夜盤標示、手機版的短說明 ─────────────
 
 HELP_FILES = ["PriceChart.tsx", "LiveStatePanel.tsx", "IntradayCards.tsx", "StopSuggestCard.tsx", "RangeSection.tsx", "SizeHint.tsx", "PrecheckCard.tsx",
-              "EntryLabelCard.tsx", "ScenarioCard.tsx", "MarketStatePanel.tsx", "PremarketPanel.tsx", "IntelPanel.tsx", "RiskPanel.tsx", "BacktestPanel.tsx"]
+              "EntryLabelCard.tsx", "ScenarioCard.tsx", "MarketStatePanel.tsx", "PremarketPanel.tsx", "IntelPanel.tsx", "BacktestPanel.tsx"]
 
 
 def test_help_toggle_hides_explanations_everywhere():
@@ -152,3 +152,22 @@ def test_position_panel_shows_the_position_rows_before_the_numbers():
     idx = [src.index(k) for k in ("{/* 空手（部位資料是新的", "{/* 持倉列：有部位時最先看到", "{/* Margin grid", "<ScenarioCard ", "{/* Realized PnL detail */}")]
     assert idx == sorted(idx), idx
     assert '<div className="space-y-2 mb-4">' in src
+
+
+def test_analysis_tab_has_no_ruin_panel_but_keeps_the_size_endpoint():
+    """2026-11-24：〈破產機率驗證〉面板拿掉了（前端元件、型別、API 方法）。後端的 /api/risk/ruin 與 CLI 還在；
+    /api/risk/size 是下單面板〈口數提示〉在用的，前端的 risk.size 不能跟著被刪掉。"""
+    assert not (FRONT / "components" / "RiskPanel.tsx").exists()
+    tabs = _read("DashboardTabs.tsx")
+    assert "RiskPanel" not in tabs and "破產" not in tabs
+    api = (FRONT / "lib" / "api.ts").read_text(encoding="utf-8")
+    assert "RuinReport" not in api and "RuinPoint" not in api and "/risk/ruin" not in api
+    assert "/risk/size?contract=" in api and "size: (contract: string, stopPts: number" in api
+
+
+def test_next_config_is_plain_mjs_so_any_node_can_build():
+    """2026-11-24：next.config.ts 要先轉譯 TypeScript，Homebrew 的 Node 21.7.1 讀不了（SyntaxError: Unexpected token 'export'），
+    使用者的終端機 build／start 都起不來。.mjs 由 Node 直接讀，不挑版本。"""
+    assert not (FRONT / "next.config.ts").exists()
+    cfg = (FRONT / "next.config.mjs").read_text(encoding="utf-8")
+    assert "export default nextConfig;" in cfg and "allowedDevOrigins" in cfg and "import type" not in cfg and ": NextConfig" not in cfg

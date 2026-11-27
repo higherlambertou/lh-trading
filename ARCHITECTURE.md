@@ -313,7 +313,7 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
 - **部位快取**（`api/routes_position.py`）：`_cache["positions"]`／`["pnl"]` 由 `positions_refresh_loop` 寫入（部位 5s、已實現損益 60s／策略執行中 300s，
   都走 worker；部位連續失敗會退避 5→10→20→40→60 秒）。**不要把 `list_profit_loss` 之類的帳務查詢調得更頻繁**——worker 單執行緒，查詢期間下單指令會排隊。
   `/api/position/meta` 的 `*_age_sec`（-1 = 從未取得）讓前端分辨「沒資料」與「沒持倉」。
-- **破產機率驗證**（`core/ruin.py`、`api/routes_risk.py`、前端〈風險〉面板）：蒙地卡羅＋對稱公式＋Lundberg 上界＋bootstrap；不給勝率就用「無技巧基準勝率」＝停損÷(停利+停損)（20/60 → 75%）；
+- **破產機率驗證**（`core/ruin.py`、`api/routes_risk.py`；**前端〈風險〉面板 2026-11-24 已拿掉**，後端端點 `/api/risk/ruin` 與 CLI 還在、沒有人呼叫它；`/api/risk/size` 是口數提示在用的，不能動）：蒙地卡羅＋對稱公式＋Lundberg 上界＋bootstrap；不給勝率就用「無技巧基準勝率」＝停損÷(停利+停損)（20/60 → 75%）；
   `TradeLog.round_trips()` 把成交 FIFO 配對成來回，成交紀錄 ≥30 筆才允許用真實損益分布。純計算、不碰交易路徑。
   CLI：`python -m core.ruin --capital 51482 --tp 20 --sl 60 --win 0.65 --cost-pts 2`。
 - **指標歷史**（市場指標視覺化的資料基礎）：`core/flow_store.py` 每分鐘彙總 TMF 真實成交（買／賣／不明 筆數與口數、成交價 OHLC）存 `flow_1m`，在報價進入點餵入（包 try/except、不影響派發），`RECORD_FLOW=false` 關閉；`core/indicator_history.py` 重建每日 Hurst／日 K 方向／IV 到 `indicator_daily`（date＝as-of，T 日盤前只能用 date<T 的列，回放別用到未來）、回補歷史（本機 ticks.db，或券商 `api.ticks()`——`date` 是**交易日**，夜盤＋日盤一次給；單日約 5～10 MB，流量計數有延遲所以上限用筆數估算）。CLI：`python -m core.indicator_history status|daily|flow-from-ticks|flow-fetch`。IV 歷史補不回來，只能每天累積。

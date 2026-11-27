@@ -688,6 +688,22 @@
 
 ## 更新紀錄（新 → 舊）
 
+### 2026-11-24 — 資訊分頁停了 9 天（lh-intel 重開機後起不來）、前端 build 被 Node 21 卡住、拿掉〈破產機率驗證〉面板 — 待 commit
+- **起因**：你說「資訊那邊很久沒有資料了」，又貼了前端 `npm run build` 失敗的輸出，另外要把〈破產機率驗證〉拿掉。
+- **資訊分頁沒資料的原因（lh-intel 那個 repo）**：這台 Mac 11/16 10:03 重開機之後，`com.lh.intel` 這個 launchd 服務就一直起不來（`last exit code = 78: EX_CONFIG`、每 30 秒重試一次、一共試了 2 萬 3 千多次），最後一筆資料停在 11/15 10:51。
+  原因是它的 stdout／stderr 檔放在 `~/Documents/GitHub/lh-intel/data/logs/launchd.log`：macOS 的隱私保護不讓 launchd 在登入自動啟動時碰 `~/Documents`，它要先開 log 檔才會執行程式，開不了就直接 78 結束、什麼都不寫。
+  10/19 安裝之後一直沒重開機，所以這是它第一次重開機才發現（交易系統的兩個 launchd 服務 log 都放 `/tmp`，所以沒事）。
+  - **修法**：lh-intel 的 `intel/launchd.py` 把 log 改放 `/tmp/lh_intel_launchd.log`，`python -m intel install-service` 重裝；服務立刻起來（`state = running`），收集器自己補回全球市場、新聞、事件。**測試**：`tests/test_launchd.py` 新增「log 不能在 `~/Documents`／`~/Desktop`／`~/Downloads` 底下（包含 data_dir 搬到那裡）」，變異（改回舊路徑）抓得到。
+  - **補缺口**：停機 8 個交易日（11/16～11/23），自動補漏只補期交所最近 7 天、證交所最近 5 個交易日，補不到 11/16～11/17；我用 `python -m intel backfill <名稱> --from 2026-11-16 --to 2026-11-23` 把 9 個收集器（期交所法人／選擇權／PCR／VIX、證交所三大法人／融資券／大盤／漲跌家數、亞洲指數）回補了（這些列標 `backfilled=1`，只供顯示）。
+  - 現況：三大法人與選擇權籌碼到 11/23、新聞與事件是今天的；費半、VIX、S&P 等美股要等今天稍後美股收盤資料出來（收集器每 30 分鐘重試）。
+  - lh-intel 的 OPERATION.md 補了〈重開機之後沒有自動回來〉與「停機超過 5 個交易日要手動回補」。**lh-intel 的改動還沒 commit。**
+- **前端 build 失敗的原因**：你的終端機抓到的 `node` 是 Homebrew 的 21.7.1；Next 16 讀 `next.config.ts` 要先轉譯 TypeScript，Node 21 上會報 `Failed to load next.config.ts … SyntaxError: Unexpected token 'export'`，`build` 與 `start` 都起不來。nvm 的 22.11.0 與 `/usr/local` 的 24.15.0 都沒問題（我三個版本各 build 了一次重現）。launchd 起前端用 nvm 的 22.11.0，所以自動啟動的那個一直是好的。
+  - **修法**：`frontend/next.config.ts` 改成 `next.config.mjs`（Node 直接讀、不需要轉譯，任何 Node ≥ 20.9 都行）；用 Node 21.7.1 build 最終版成功。測試 `tests/test_frontend_layout.py`（設定檔不能是 `.ts`），變異抓得到。OPERATION.md〈前端正式部署〉補了排錯說明。
+  - 另外 `@next/swc-darwin-arm64` 資料夾裡只有說明檔、沒有 `.node` 執行檔，所以每次 build 都印兩行「not installed」警告：Next 會退回 wasm，**不是錯誤**，不用處理。
+- **拿掉〈破產機率驗證〉面板**：「分析」分頁不再有它。刪了 `frontend/components/RiskPanel.tsx`、`lib/api.ts` 裡的 `RuinReport`／`RuinPoint` 型別與 `risk.ruin` 方法，並更新 FRONTEND／QUICKSTART／ARCHITECTURE／OPERATION；`tests/test_frontend_layout.py` 守著面板不在、而 `risk.size`（下單面板〈口數提示〉在用）還在。
+  **後端沒動**：`core/ruin.py`、`GET /api/risk/ruin`、`python -m core.ruin` 都還在（沒有人呼叫，不用重啟後端）；要連後端一起刪，要改 `api/routes_risk.py`、刪 `core/ruin.py`、`tests/test_ruin.py`，還有三支靜態檢查測試裡列的檔名，並要重啟後端，我沒做。
+- **要生效**：前端 `npm run build`（記得先確認 `node -v` 是 22 或以上，或直接用新的設定檔）並重啟 `next start`；後端不用重啟。
+
 ### 2026-11-13 — 部位面板：持倉列移到最前面；一輪巡檢（log、系統健康、lh-intel、有持倉／選擇權畫面）— 14ea296
 - **起因**：你問「還有什麼你幫我看看」。我查了正式盤 log 近兩天的警告與錯誤、系統健康、lh-intel 各收集器，並用**假持倉**（只放行 GET 的本機代理攔截部位、保證金、監控、委託五個端點；正式盤實際是空手，沒有任何寫入）拍了「有持倉」「選賣空」「選擇權」三種畫面，前端 console 0 個錯誤。
 - **改的（只有一處）**：有部位時，持倉列（多 2 口 @ 43,350 +27,760）以前排在五格數字與已實現損益明細的**下面**，手機要滑兩個螢幕才看到。現在順序是：未保護橫幅 → **持倉列** → 五格 → 情境表 → 已實現損益明細；空手時仍是一行摘要，部位資料過期時警告句也在五格上面。測試：`protection_check.js`（三個順序檢查）、`test_frontend_layout.py`（靜態），變異（把情境表移到最後）兩個都抓得到。
