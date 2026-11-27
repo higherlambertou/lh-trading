@@ -2,8 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ArrowDown } from "lucide-react";
-import { api, isSimMode, notifyOrderPlaced } from "@/lib/api";
+import { api, apiErrorDetail, isSimMode, notifyOrderPlaced } from "@/lib/api";
+import { CLOSE_REQUEST_EVENT, checkClose, type CloseRequest } from "@/lib/closeOrder";
+import { orderErrorText } from "@/lib/orderResult";
+import { posLimit } from "@/lib/staleness";
 import { defaultSeriesKey, parseSeriesKey, seriesKey, seriesShort, type OptionSeries } from "@/lib/optionSeries";
+import OrderResult, { type OrderOutcome } from "./OrderResult";
 import PrecheckCard from "./PrecheckCard";
 import SizeHint from "./SizeHint";
 import StopSuggestCard from "./StopSuggestCard";
@@ -32,6 +36,30 @@ function moneyness(strike: number, right: Right, spot: number, atm: number): str
   return strike > spot ? "價內" : "價外"; // Put
 }
 
+const VERIFY_TIMEOUT_MS = 4000;
+
+// 平倉單真正送出前，用最新的持倉、監控、委託再看一次（讀後端快取，不向券商查詢）。回傳不能送的原因；null＝可以送。
+// 查太久就放棄：不能讓一張單在使用者以為沒事之後才晚到送出。
+async function verifyClose(req: CloseRequest, quantity: number): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), VERIFY_TIMEOUT_MS); });
+  try {
+    const [positions, meta, quotes, watches, trades] = await Promise.race([
+      Promise.all([api.position.list(), api.position.meta(), api.quote.last(), api.order.watches(), api.order.trades()]),
+      timeout,
+    ]);
+    return checkClose(req, quantity, {
+      positions, watches, trades, quoteCodes: Object.keys(quotes),
+      positionsAgeSec: meta.positions_age_sec,
+      ageLimitSec: posLimit({ positions_every: meta.positions_every, margin_every: meta.margin_every }),
+    });
+  } catch {
+    return "無法確認目前的持倉。要自己下單請重新選方向。";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default function OrderPanel() {
   const [mode, setMode] = useState<Mode>("future");
 
@@ -43,9 +71,9 @@ export default function OrderPanel() {
   const [stopLoss, setStopLoss] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  // 正式盤兩段式確認：第一次點擊只「武裝」按鈕，3 秒內再點一次才真的送單
-  const [armed, setArmed] = useState(false);
+  const [result, setResult] = useState<OrderOutcome | null>(null);
+  // 正式盤兩段式確認：第一次點擊只「武裝」按鈕，3 秒內再點一次才真的送單。記的是武裝當下的委託內容，內容一變就不算數
+  const [armedFor, setArmedFor] = useState<string | null>(null);
   const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 期貨專用
@@ -71,6 +99,66 @@ export default function OrderPanel() {
     vol: number;
   } | null>(null);
   const [underlying, setUnderlying] = useState<number | null>(null); // 大盤現價（判斷價內外用）
+
+  // 選擇權「帶入限價」帶進來的價格只對當時那個方向與那一檔有效：記下是為誰帶的，換了就清掉（自己打的價格不動）
+  const [autoFill, setAutoFill] = useState<string | null>(null);
+  // 平倉模式（持倉列的「平倉」鈕帶進來的）
+  const [closing, setClosing] = useState<CloseRequest | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const fillKey = `${action}|${seriesSel}|${strike}|${right}`;
+  const staleFill = mode === "option" && autoFill !== null && autoFill !== fillKey;
+  const limit = staleFill ? "" : limitPrice;
+  useEffect(() => {
+    if (staleFill) { setLimitPrice(""); setAutoFill(null); }
+  }, [staleFill]);
+
+  // 只有畫面上的合約與方向還是帶入的那樣，才算平倉單（看到什麼就送什麼）
+  const closingNow = mode === "future" && closing && closing.contract === contract && closing.action === action ? closing : null;
+
+  // 會跟著委託送出去的內容。確認中任何一項變了就要重按第一下；內容沒變時連點兩下照樣送出
+  const orderSig = JSON.stringify([mode, action, contract, quantity, priceType, orderType, limit, stopLoss, takeProfit,
+    dayTrade, right, seriesSel, strike, exitBuffer, closingNow?.code ?? ""]);
+  const armed = armedFor !== null && armedFor === orderSig;
+  const disarm = () => {
+    setArmedFor(null);
+    if (armTimer.current) clearTimeout(armTimer.current);
+  };
+  useEffect(() => {
+    if (armedFor !== null && armedFor !== orderSig) disarm();        // 改回原值也不能沿用先前那一下
+  }, [armedFor, orderSig]);
+
+  // 持倉列按了「平倉」：帶入反向、同口數的市價單並捲到面板。不送單。
+  useEffect(() => {
+    const onClose = (ev: Event) => {
+      const req = (ev as CustomEvent<CloseRequest>).detail;
+      setMode("future");
+      setContract(req.contract);
+      setAction(req.action);
+      setQuantity(req.quantity);
+      setPriceType("MKT");
+      setOrderType("IOC");
+      setLimitPrice("");
+      setAutoFill(null);
+      setStopLoss("");          // 平倉單不能帶停損停利：會替一張出場單另外建立監控
+      setTakeProfit("");
+      setDayTrade(false);
+      setResult(null);
+      setClosing(req);
+      setArmedFor(null);
+      rootRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    window.addEventListener(CLOSE_REQUEST_EVENT, onClose);
+    return () => window.removeEventListener(CLOSE_REQUEST_EVENT, onClose);
+  }, []);
+
+  // 離開平倉模式：方向一併清掉，免得帶入的反向單被當成新倉送出去
+  const leaveClose = () => {
+    if (!closing) return;
+    setClosing(null);
+    setAction(null);
+    setQuantity(1);
+  };
 
   // 切到選擇權 → 載入到期序列（月選＋週三／週五週選，發現 70）；預設最近的月選；委託類型預設 ROD（選擇權多為掛單等成交）
   useEffect(() => {
@@ -189,49 +277,72 @@ export default function OrderPanel() {
   // 正式盤需要二次確認；模擬盤直接放行。回傳 true = 已武裝待確認（不送單）。
   const needsArm = (): boolean => {
     if (isSimMode() || armed) {
-      setArmed(false);
-      if (armTimer.current) clearTimeout(armTimer.current);
+      disarm();
       return false;
     }
-    setArmed(true);
-    armTimer.current = setTimeout(() => setArmed(false), 3000);
+    setArmedFor(orderSig);
+    armTimer.current = setTimeout(() => setArmedFor(null), 3000);
     return true;
   };
 
   // 微台不適用當沖：換到微台、或切到選擇權時，即使 dayTrade 還是 true 也不送當沖
   const dayTradeOn = mode === "future" && dayTrade && DAYTRADE_CONTRACTS.includes(contract);
 
+  const nowText = () => new Date().toLocaleTimeString("zh-TW", { hour12: false });
+  const errorOutcome = (e: unknown, what: string, sentAt: string): OrderOutcome =>
+    ({ kind: "error", what, sentAt, text: orderErrorText(e instanceof Error ? e.message : String(e), apiErrorDetail(e)) });
+
   const submitFuture = async () => {
     if (!action) return;
     if (needsArm()) return;
+    const close = closingNow;
+    const what = futureWhat;
     setBusy(true);
+    setResult(null);
     try {
-      const res = await api.order.place({
-        action,
-        quantity,
-        price: priceType === "LMT" ? Number(limitPrice) : undefined,
-        price_type: priceType,
-        order_type: orderType as "ROD" | "IOC" | "FOK",
-        octype: dayTradeOn ? "DayTrade" : "Auto",
-        contract,
-        stop_loss_pts: stopLoss ? Number(stopLoss) : undefined,
-        take_profit_pts: takeProfit ? Number(takeProfit) : undefined,
-      });
-      const sltp = res.watch_id ? `，停損停利監控已啟動 (${res.watch_id})` : "";
-      setResult({ ok: true, text: `委託成功 — ${res.trade_id}${sltp}` });
-      notifyOrderPlaced();
-    } catch (e: unknown) {
-      setResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      if (close) {
+        const why = await verifyClose(close, quantity);
+        if (why) {
+          setResult({ kind: "blocked", text: why });
+          return;
+        }
+      }
+      const sentAt = nowText();
+      try {
+        const res = await api.order.place({
+          action,
+          quantity,
+          price: priceType === "LMT" ? Number(limit) : undefined,
+          price_type: priceType,
+          order_type: orderType as "ROD" | "IOC" | "FOK",
+          octype: dayTradeOn ? "DayTrade" : "Auto",
+          contract,
+          stop_loss_pts: !close && stopLoss ? Number(stopLoss) : undefined,
+          take_profit_pts: !close && takeProfit ? Number(takeProfit) : undefined,
+        });
+        setResult({ kind: "sent", tradeId: res.trade_id, what, sentAt, watchId: res.watch_id });
+        notifyOrderPlaced();
+      } catch (e: unknown) {
+        setResult(errorOutcome(e, what, sentAt));
+      }
     } finally {
       setBusy(false);
-      setTimeout(() => setResult(null), 6000);
+      // 平倉單不論結果如何都退出：表單停在反向單上，再點兩下就是開新倉
+      if (close) {
+        setClosing(null);
+        setAction(null);
+        setQuantity(1);
+      }
     }
   };
 
   const submitOption = async () => {
-    if (!action || !deliveryMonth || strike === "" || !limitPrice) return;
+    if (!action || !deliveryMonth || strike === "" || !limit) return;
     if (needsArm()) return;
+    const what = optionWhat;
+    const sentAt = nowText();
     setBusy(true);
+    setResult(null);
     try {
       const res = await api.order.placeOption({
         delivery_month: deliveryMonth,
@@ -240,29 +351,37 @@ export default function OrderPanel() {
         option_right: right,
         action,
         quantity,
-        price: Number(limitPrice),
+        price: Number(limit),
         order_type: orderType as "ROD" | "IOC" | "FOK",
         stop_loss_pts: stopLoss ? Number(stopLoss) : undefined,
         take_profit_pts: takeProfit ? Number(takeProfit) : undefined,
         exit_buffer_pts: exitBuffer ? Number(exitBuffer) : undefined,
       });
-      const sltp = res.watch_id ? `，停損停利監控已啟動 (${res.watch_id})` : "";
-      setResult({
-        ok: true,
-        text: `委託成功 — ${res.code} @ ${res.limit_price}${sltp}`,
-      });
+      setResult({ kind: "sent", tradeId: res.trade_id, what: `${what}（送出價 ${res.limit_price}）`, sentAt, watchId: res.watch_id });
       notifyOrderPlaced();
     } catch (e: unknown) {
-      setResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setResult(errorOutcome(e, what, sentAt));
     } finally {
       setBusy(false);
-      setTimeout(() => setResult(null), 6000);
     }
   };
 
   const isBuy = action === "Buy";
   const noSide = action == null;
   const isOption = mode === "option";
+  const priceText = priceType === "LMT" ? ` @ ${limit}` : "（市價）";
+  const dayText = dayTradeOn ? "【當沖】" : "";
+  const closeVerb = isBuy ? "買進" : "賣出";
+  // 確認中的按鈕與送出後的結果都寫這一句：方向、口數、商品、價格
+  const futureWhat = `${closingNow ? `平倉：${closeVerb}` : isBuy ? "買多" : "賣空"} ${quantity} 口 ${contract}${priceText}${dayText}`;
+  const optionWhat = `${isBuy ? "買進" : "賣出"} ${seriesShort(series, seriesSel)} ${strike}${right} ${quantity}口 @ ${limit || "?"}`;
+  const confirmText = isOption
+    ? `確認${optionWhat}`
+    : closingNow
+    ? `確認平倉：${closeVerb} ${quantity} 口 ${contract}${priceText}${dayText}`
+    : `確認${isBuy ? "買多" : "賣空"} ${quantity} 口${priceText}${dayText}`;
+  // 平倉口數不能超過持倉，多的會變成反向開倉
+  const closeQtyBad = closingNow != null && !(Number.isInteger(quantity) && quantity >= 1 && quantity <= closingNow.quantity);
   // 最接近大盤現價的履約價 = 價平
   const atmStrike =
     underlying != null && strikes.length
@@ -276,10 +395,25 @@ export default function OrderPanel() {
     "w-full bg-[#0d0d14] border border-[#1e1e3a] rounded px-3 py-2 font-mono text-sm text-[#e0e0f0] focus:outline-none focus:border-[#3b82f6]";
 
   return (
-    <div className="bg-[#141420] rounded-xl border border-[#1e1e3a] p-5">
+    <div ref={rootRef} className="bg-[#141420] rounded-xl border border-[#1e1e3a] p-5 scroll-mt-2">
       <h2 className="text-xs font-semibold text-[#7070a0] uppercase tracking-widest mb-4">
         手動下單
       </h2>
+
+      {closingNow && (
+        <div role="status" className="mb-4 rounded-lg border border-[#3b82f6]/40 bg-[#3b82f6]/10 px-3 py-2 text-xs leading-relaxed text-[#93c5fd]">
+          <div className="flex items-start gap-3">
+            <div className="flex-1">
+              <div className="font-semibold">平倉：{closingNow.code} {closingNow.held === "Buy" ? "多" : "空"} {closingNow.quantity} 口</div>
+              <div>已帶入反向單，按下面的送出鈕才會下單。{DAYTRADE_CONTRACTS.includes(closingNow.contract) ? "開倉時勾了當沖，這裡也要勾。" : ""}</div>
+            </div>
+            <button type="button" onClick={leaveClose} className="shrink-0 rounded border border-[#3b82f6]/40 px-2 py-1.5 hover:bg-[#3b82f6]/20">
+              取消平倉
+            </button>
+          </div>
+          {closeQtyBad && <div className="mt-1 text-[#ffc107]">口數要在 1 到 {closingNow.quantity} 之間，超過會多開反向部位。</div>}
+        </div>
+      )}
 
       {/* 期貨 / 選擇權 模式切換 */}
       <div className="flex gap-2 mb-4">
@@ -289,10 +423,12 @@ export default function OrderPanel() {
             <button
               key={m}
               onClick={() => {
+                if (m !== mode) leaveClose();
                 setMode(m);
                 setResult(null);
                 // 切換時把限價清掉，避免把期貨點數誤當權利金送出
                 setLimitPrice("");
+                setAutoFill(null);
                 if (m === "future") setOrderType("IOC");
               }}
               className="flex-1 py-2 rounded-lg border text-xs font-semibold transition-colors"
@@ -317,6 +453,7 @@ export default function OrderPanel() {
               <button
                 key={c.value}
                 onClick={() => {
+                  if (closing && c.value !== closing.contract) leaveClose();
                   setContract(c.value);
                   if (!DAYTRADE_CONTRACTS.includes(c.value)) setDayTrade(false); // 微台沒有當沖優惠，不帶著勾選過去
                 }}
@@ -349,6 +486,7 @@ export default function OrderPanel() {
               setPriceType("LMT");
               setOrderType("ROD");
               setLimitPrice(String(futPrice));
+              setAutoFill(null);
             }}
             disabled={futPrice == null}
             className="ml-auto px-2 py-1 rounded border border-[#3b82f660] text-[#93c5fd] hover:bg-[#3b82f618] disabled:opacity-40"
@@ -476,17 +614,18 @@ export default function OrderPanel() {
               <button
                 type="button"
                 onClick={() => {
-                  if (!optQuote) return;
+                  // 買進帶賣價、賣出帶買價：沒選方向就不知道該帶哪一邊
+                  if (!optQuote || !action) return;
                   const v =
                     action === "Buy"
                       ? optQuote.ask || optQuote.close
                       : optQuote.bid || optQuote.close;
-                  if (v) setLimitPrice(String(v));
+                  if (v) { setLimitPrice(String(v)); setAutoFill(fillKey); }
                 }}
-                disabled={!optQuote}
+                disabled={!optQuote || noSide}
                 className="ml-auto px-2 py-1 rounded border border-[#3b82f660] text-[#93c5fd] hover:bg-[#3b82f618] disabled:opacity-40"
               >
-                帶入限價
+                {noSide ? "先選買賣" : "帶入限價"}
               </button>
             </div>
           )}
@@ -508,7 +647,10 @@ export default function OrderPanel() {
           return (
             <button
               key={a}
-              onClick={() => setAction(a)}
+              onClick={() => {
+                if (closing && a !== closing.action) { setClosing(null); setQuantity(1); }
+                setAction(a);
+              }}
               aria-pressed={active}
               className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-sm font-semibold border transition-colors"
               style={{
@@ -578,8 +720,8 @@ export default function OrderPanel() {
             </label>
             <input
               type="number"
-              value={limitPrice}
-              onChange={(e) => setLimitPrice(e.target.value)}
+              value={limit}
+              onChange={(e) => { setLimitPrice(e.target.value); setAutoFill(null); }}
               placeholder={isOption ? "例：120" : "例：21500"}
               className={monoCls}
             />
@@ -617,35 +759,37 @@ export default function OrderPanel() {
           </div>
         )}
 
-        <div>
-          <label className="text-[11px] text-[#ff1744] block mb-1">
-            停損點數{isOption ? "（權利金）" : ""}（留空=停用）
-          </label>
-          <input
-            type="number"
-            min={0}
-            value={stopLoss}
-            onChange={(e) => setStopLoss(e.target.value)}
-            placeholder="例：30"
-            className="w-full bg-[#0d0d14] border border-[#1e1e3a] rounded px-3 py-2 font-mono text-sm text-[#e0e0f0] focus:outline-none focus:border-[#ff1744]"
-          />
-        </div>
-        <div>
-          <label className="text-[11px] text-[#00e676] block mb-1">
-            停利點數{isOption ? "（權利金）" : ""}（留空=停用）
-          </label>
-          <input
-            type="number"
-            min={0}
-            value={takeProfit}
-            onChange={(e) => setTakeProfit(e.target.value)}
-            placeholder="例：50"
-            className="w-full bg-[#0d0d14] border border-[#1e1e3a] rounded px-3 py-2 font-mono text-sm text-[#e0e0f0] focus:outline-none focus:border-[#00e676]"
-          />
-        </div>
+        {!closingNow && (<>
+          <div>
+            <label className="text-[11px] text-[#ff1744] block mb-1">
+              停損點數{isOption ? "（權利金）" : ""}（留空=停用）
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={stopLoss}
+              onChange={(e) => setStopLoss(e.target.value)}
+              placeholder="例：30"
+              className="w-full bg-[#0d0d14] border border-[#1e1e3a] rounded px-3 py-2 font-mono text-sm text-[#e0e0f0] focus:outline-none focus:border-[#ff1744]"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-[#00e676] block mb-1">
+              停利點數{isOption ? "（權利金）" : ""}（留空=停用）
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={takeProfit}
+              onChange={(e) => setTakeProfit(e.target.value)}
+              placeholder="例：50"
+              className="w-full bg-[#0d0d14] border border-[#1e1e3a] rounded px-3 py-2 font-mono text-sm text-[#e0e0f0] focus:outline-none focus:border-[#00e676]"
+            />
+          </div>
+        </>)}
       </div>
 
-      {!isOption && <SizeHint contract={contract} stopLoss={stopLoss} quantity={quantity} />}
+      {!isOption && !closingNow && <SizeHint contract={contract} stopLoss={stopLoss} quantity={quantity} />}
 
       {optErr && isOption && (
         <div className="mb-3 text-xs px-3 py-2 rounded border bg-[#ff1744]/10 text-[#ff1744] border-[#ff1744]/20">
@@ -654,7 +798,7 @@ export default function OrderPanel() {
       )}
 
       {/* 今日判斷（盤前的結論，純提醒）：下單前再看一眼，不用捲回頁首 */}
-      {!isOption && <TodayHint />}
+      {!isOption && !closingNow && <TodayHint />}
 
       {/* 送出：緊接在欄位下面（表單從方向鈕到這裡一個畫面看得完；參考資料放在下面）。
           不用 sticky：貼底的鈕在卡片剛捲進畫面時會蓋在標題與欄位上，反而擋到要按的東西。 */}
@@ -662,11 +806,11 @@ export default function OrderPanel() {
         <button
           onClick={isOption ? submitOption : submitFuture}
           disabled={
-            busy || noSide ||
-            (!isOption && priceType === "LMT" && !limitPrice) ||
-            (isOption && (!deliveryMonth || strike === "" || !limitPrice))
+            busy || noSide || closeQtyBad ||
+            (!isOption && priceType === "LMT" && !limit) ||
+            (isOption && (!deliveryMonth || strike === "" || !limit))
           }
-          className="w-full py-3 rounded-lg font-semibold text-sm transition-colors disabled:opacity-40"
+          className="w-full whitespace-pre-line leading-relaxed py-3 px-2 rounded-lg font-semibold text-sm transition-colors disabled:opacity-40"
           style={{
             backgroundColor: noSide ? "#1e1e3a" : armed ? "#ff9800" : isBuy ? "#00e676" : "#ff1744",
             color: noSide ? "#7070a0" : armed || !isBuy ? "#fff" : "#0d0d14",
@@ -677,31 +821,15 @@ export default function OrderPanel() {
             : busy
             ? "送出中..."
             : armed
-            ? "⚠ 真錢下單 — 3 秒內再點一次確認"
-            : isOption
-            ? `確認${isBuy ? "買進" : "賣出"} ${seriesShort(series, seriesSel)} ${strike}${
-                right === "C" ? "C" : "P"
-              } ${quantity}口 @ ${limitPrice || "?"}`
-            : `確認${isBuy ? "買多" : "賣空"} ${quantity} 口${
-                priceType === "LMT" ? ` @ ${limitPrice}` : "（市價）"
-              }${dayTradeOn ? "【當沖】" : ""}`}
+            ? `⚠ 真錢下單：${isOption ? optionWhat : futureWhat}\n3 秒內再點一次送出`
+            : confirmText}
         </button>
 
-        {result && (
-          <div
-            className={`mt-3 text-xs px-3 py-2 rounded border ${
-              result.ok
-                ? "bg-[#00e676]/10 text-[#00e676] border-[#00e676]/20"
-                : "bg-[#ff1744]/10 text-[#ff1744] border-[#ff1744]/20"
-            }`}
-          >
-            {result.text}
-          </div>
-        )}
+        <OrderResult result={result} />
       </div>
 
       {/* 參考資料：放在送出鈕下面、預設收成一行摘要，表單本身一個畫面就看得完 */}
-      {!isOption && (
+      {!isOption && !closingNow && (
         <div className="mt-4 space-y-3">
           <PrecheckCard />
           <StopSuggestCard contract={contract} onApply={(sl, tp) => { setStopLoss(sl); setTakeProfit(tp); }} />

@@ -152,6 +152,7 @@ export interface Trade {
   deal_quantity: number;
   order_time: string;
   deal_time: string;
+  msg?: string;                // 委託失敗時券商給的原因
 }
 
 export interface OrderRequest {

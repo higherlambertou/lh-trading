@@ -2,17 +2,21 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { X, Check } from "lucide-react";
-import { api, Trade, Watch, ORDER_PLACED_EVENT } from "@/lib/api";
+import { api, apiErrorDetail, Trade, Watch, ORDER_PLACED_EVENT } from "@/lib/api";
 
 const STATUS: Record<string, { label: string; color: string }> = {
   Filled:        { label: "成交",   color: "text-[#00e676]" },
   Submitted:     { label: "委託中", color: "text-[#3b82f6]" },
+  PreSubmitted:  { label: "預約中", color: "text-[#3b82f6]" },
   PendingSubmit: { label: "送出中", color: "text-[#ffc107]" },
+  PartFilled:    { label: "部分成交", color: "text-[#ffc107]" },
+  Inactive:      { label: "失效",   color: "text-[#404060]" },
   Cancelled:     { label: "取消",   color: "text-[#404060]" },
   Failed:        { label: "失敗",   color: "text-[#ff1744]" },
 };
 
-function WatchRow({ watch, onChanged }: { watch: Watch; onChanged: () => void }) {
+// onError：操作失敗要講出來（以前是靜默忽略，使用者以為改好了或刪掉了）。null＝清掉上一則。
+function WatchRow({ watch, onChanged, onError }: { watch: Watch; onChanged: () => void; onError: (m: string | null) => void }) {
   const [sl, setSl] = useState(String(watch.stop_loss_pts));
   const [tp, setTp] = useState(String(watch.take_profit_pts));
   const [saving, setSaving] = useState(false);
@@ -28,8 +32,11 @@ function WatchRow({ watch, onChanged }: { watch: Watch; onChanged: () => void })
         stop_loss_pts: Number(sl),
         take_profit_pts: Number(tp),
       });
-      onChanged();
-    } catch { /* ignore */ }
+      onError(null);
+    } catch (e) {
+      onError(`停損停利可能沒有存成功（${apiErrorDetail(e)}）。打勾鈕還在的話，生效的仍是舊數字。`);
+    }
+    onChanged();                    // 成功失敗都重讀：清單要反映後端現在的狀態
     setSaving(false);
   };
 
@@ -37,8 +44,11 @@ function WatchRow({ watch, onChanged }: { watch: Watch; onChanged: () => void })
     setRemoving(true);
     try {
       await api.order.removeWatch(watch.id);
-      onChanged();
-    } catch { /* ignore */ }
+      onError(null);
+    } catch (e) {
+      onError(`移除停損監控 ${watch.id} 失敗（${apiErrorDetail(e)}）。清單裡還有這一筆的話，它仍會自動平倉。`);
+    }
+    onChanged();
     setRemoving(false);
   };
 
@@ -109,6 +119,7 @@ export default function TradesPanel() {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [watches, setWatches] = useState<Watch[]>([]);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadTrades = useCallback(async () => {
     try { setTrades(await api.order.trades()); } catch { /* silent */ }
@@ -135,12 +146,25 @@ export default function TradesPanel() {
 
   const cancel = async (id: string) => {
     setCancelling(id);
-    try { await api.order.cancel(id); loadTrades(); } catch { /* ignore */ }
+    try {
+      await api.order.cancel(id);
+      setActionError(null);
+    } catch (e) {
+      setActionError(`取消委託失敗（${apiErrorDetail(e)}）。委託可能還掛著，看下面的狀態確認。`);
+    }
+    loadTrades();
     setCancelling(null);
   };
 
   return (
     <div className="bg-[#141420] rounded-xl border border-[#1e1e3a] p-5 flex flex-col gap-4">
+
+      {actionError && (
+        <div role="alert" className="flex items-start gap-3 rounded border border-[#ff1744]/30 bg-[#ff1744]/10 px-3 py-2 text-xs leading-relaxed text-[#ff1744]">
+          <span className="flex-1">{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} className="shrink-0 underline">知道了</button>
+        </div>
+      )}
 
       {/* ── 停損停利監控 ─────────────────────────────── */}
       <div>
@@ -166,7 +190,7 @@ export default function TradesPanel() {
             </thead>
             <tbody>
               {watches.map((w) => (
-                <WatchRow key={w.id} watch={w} onChanged={loadWatches} />
+                <WatchRow key={w.id} watch={w} onChanged={loadWatches} onError={setActionError} />
               ))}
             </tbody>
           </table>

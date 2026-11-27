@@ -20,7 +20,7 @@ const calls = [];
 const spy = (name) => (...a) => { calls.push([name, ...a]); return Promise.resolve({ trade_id: "T1", status: "PendingSubmit", code: "X", limit_price: 1 }); };
 global.__api_stub = { api: { order: { place: spy("place"), placeOption: spy("placeOption"), optionExpiries: spy("expiries"), optionSeries: spy("series"), optionStrikes: spy("strikes"), optionQuote: spy("quote") },
                              quote: { last: () => Promise.resolve({}) } },
-                      isSimMode: () => true, notifyOrderPlaced: () => {} };
+                      isSimMode: () => true, notifyOrderPlaced: () => {}, apiErrorDetail: (e) => String(e) };
 fs.writeFileSync(path.join(TMP, "api_stub.js"), "module.exports = global.__api_stub;");
 // 〈建議停損停利〉卡（StopSuggestCard）有自己的檢查（stop_suggest_check.js）：這裡換成替身，只驗證它放在哪裡、帶入會填哪兩格
 fs.writeFileSync(path.join(TMP, "suggest_stub.js"), "module.exports = { __esModule: true, default: function StopSuggestStub() { return null; } };");
@@ -37,6 +37,9 @@ Module._resolveFilename = function (req, ...r) {
   if (req === "./StopSuggestCard") return path.join(TMP, "suggest_stub.js");
   if (req === "./TodayHint") return path.join(TMP, "today_stub.js");
   if (req === "@/lib/optionSeries") return path.join(TMP, "optionSeries.js");
+  // 送出結果（OrderResult）與平倉流程在 close_check.js 檢查
+  if (req === "./OrderResult") return path.join(TMP, "result_stub.js");
+  for (const lib of ["closeOrder", "orderResult", "staleness"]) if (req === `@/lib/${lib}`) return path.join(TMP, `${lib}.js`);
   return orig.call(this, req, ...r);
 };
 const SuggestCard = require(path.join(TMP, "suggest_stub.js")).default;
@@ -44,12 +47,14 @@ const SizeHint = require(path.join(TMP, "size_stub.js")).default;
 const Precheck = require(path.join(TMP, "precheck_stub.js")).default;
 const TodayHint = require(path.join(TMP, "today_stub.js")).default;
 transpile(path.join(FRONT, "lib", "optionSeries.ts"), path.join(TMP, "optionSeries.js"));
+for (const lib of ["closeOrder", "orderResult", "staleness"]) transpile(path.join(FRONT, "lib", `${lib}.ts`), path.join(TMP, `${lib}.js`));
+fs.writeFileSync(path.join(TMP, "result_stub.js"), "module.exports = { __esModule: true, default: function OrderResultStub() { return null; } };");
 const Comp = transpile(path.join(FRONT, "components", "OrderPanel.tsx"), path.join(TMP, "panel.js")).default;
 
 // 狀態順序必須和元件裡 useState 的宣告順序一致
-const NAMES = ["mode", "action", "quantity", "orderType", "limitPrice", "stopLoss", "takeProfit", "busy", "result", "armed",
+const NAMES = ["mode", "action", "quantity", "orderType", "limitPrice", "stopLoss", "takeProfit", "busy", "result", "armedFor",
                "contract", "priceType", "futPrice", "dayTrade",
-               "right", "series", "seriesSel", "strikes", "strike", "exitBuffer", "optLoading", "optErr", "optQuote", "underlying"];
+               "right", "series", "seriesSel", "strikes", "strike", "exitBuffer", "optLoading", "optErr", "optQuote", "underlying", "autoFill", "closing"];
 const IDX = Object.fromEntries(NAMES.map((n, i) => [n, i]));
 // 方向預設是「沒選」（2026-11-12）：既有的案例都要先選好方向，這裡一律預設 Buy；要測沒選的情況就明確傳 action: null
 function render(forced = {}) {
@@ -109,6 +114,12 @@ const lastPlace = () => [...calls].reverse().find((c) => c[0] === "place")?.[1];
   {
     const { tree } = render({ mode: "option", contract: "MXF", dayTrade: true });     // 上次期貨選的是小台：切到選擇權也不能出現當沖
     check("選擇權模式（上次期貨選小台）：沒有當沖勾選與注意事項", !checkbox(tree) && !text(tree).includes("只限日盤"));
+  }
+
+  // ── 兩段確認只認「武裝當下的內容」：就算解除的 effect 還沒跑，內容不同的那一幀也不能顯示成已確認 ──
+  {
+    const t = render({ armedFor: "別的內容" }).tree;
+    check("armedFor 和目前內容不同 → 不算已確認", !text(submit(t).props.children).includes("真錢下單"), text(submit(t).props.children));
   }
 
   // ── 點勾選框 ──

@@ -6,6 +6,7 @@ import {
   api, Position, Margin, ProfitLoss,
   pointValue, ORDER_PLACED_EVENT,
 } from "@/lib/api";
+import { CLOSE_REQUEST_EVENT, isFutureCode, planClose } from "@/lib/closeOrder";
 import type { Unprotected } from "@/lib/protection";
 import { posLimit, staleAge, type Cadence } from "@/lib/staleness";
 import UnprotectedBanner from "./UnprotectedBanner";
@@ -31,6 +32,7 @@ export default function PositionPanel() {
   const [posAge, setPosAge] = useState<number>(-1);   // 部位資料多久沒更新（-1 = 從未取得）
   const [unprotected, setUnprotected] = useState<Unprotected[]>([]);   // 沒有停損保護的持倉（後端算好的；取不到就不顯示）
   const [cadence, setCadence] = useState<Cadence | null>(null);        // 後端預期的刷新間隔（發現 69；舊版後端沒有＝用預設 5／60 秒）
+  const [closeNote, setCloseNote] = useState<string | null>(null);     // 「平倉」鈕不能帶入的原因
 
   const loadData = useCallback(async () => {
     const [posResult, marResult, pnlResult, metaResult] = await Promise.allSettled([
@@ -86,6 +88,17 @@ export default function PositionPanel() {
     },
     [quotes],
   );
+
+  // 「平倉」只把反向、同口數帶進下單面板（面板會捲過去），這裡不送任何委託
+  const requestClose = (p: Position) => {
+    const plan = planClose(p, Object.keys(quotes));
+    if (!plan.ok) {
+      setCloseNote(plan.reason);
+      return;
+    }
+    setCloseNote(null);
+    window.dispatchEvent(new CustomEvent(CLOSE_REQUEST_EVENT, { detail: plan.req }));
+  };
 
   const totalPnl = positions.reduce((sum, p) => sum + livePnl(p).pnl, 0);
   const totalRealizedPnl = pnlList.reduce((sum, p) => sum + p.pnl, 0);
@@ -159,17 +172,32 @@ export default function PositionPanel() {
                         </div>
                       </div>
                     </div>
-                    <div className="text-right">
+                    <div className="ml-auto text-right">
                       <Num value={Math.round(pnl)} />
                       <div className="text-[11px] text-[#7070a0] mt-0.5">
                         現價 {last.toLocaleString()}
                       </div>
                     </div>
+                    {isFutureCode(p.code) && (
+                      <button
+                        type="button"
+                        onClick={() => requestClose(p)}
+                        className="ml-3 shrink-0 rounded-lg border border-[#3b82f6]/40 px-3 py-2.5 text-xs font-semibold text-[#93c5fd] hover:bg-[#3b82f6]/10"
+                      >
+                        平倉
+                      </button>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
+          {closeNote && positions.length > 0 && (
+            <p role="alert" className="-mt-2 mb-4 rounded border border-[#ffc107]/30 bg-[#ffc107]/10 px-3 py-2 text-xs leading-relaxed text-[#ffc107]">
+              {closeNote}
+            </p>
+          )}
+
           {/* Margin grid（有部位、或還不確定有沒有部位時的完整版） */}
           {margin && !(positions.length === 0 && posAge >= 0 && posAge <= posLimit(cadence)) && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">

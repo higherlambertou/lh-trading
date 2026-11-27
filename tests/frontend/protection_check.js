@@ -16,10 +16,11 @@ const transpile = (src, out) => {
 };
 fs.writeFileSync(path.join(TMP, "lucide_stub.js"), "module.exports = new Proxy({}, { get: (_, n) => (p) => require('react').createElement('i', { 'data-icon': String(n) }) });");
 const map = { "@/lib/protection": path.join(TMP, "protection.js"), "@/lib/api": path.join(TMP, "api.js"), "./UnprotectedBanner": path.join(TMP, "banner.js"), "./ScenarioCard": path.join(TMP, "scenario_card.js"), "@/lib/scenario": path.join(TMP, "scenario.js"), "lucide-react": path.join(TMP, "lucide_stub.js"),
-              "@/lib/staleness": path.join(TMP, "staleness.js") };
+              "@/lib/staleness": path.join(TMP, "staleness.js"), "@/lib/closeOrder": path.join(TMP, "closeOrder.js") };
 const orig = Module._resolveFilename;
 Module._resolveFilename = function (req, ...r) { return map[req] || orig.call(this, req, ...r); };
 const P = transpile(path.join(FRONT, "lib", "protection.ts"), path.join(TMP, "protection.js"));
+transpile(path.join(FRONT, "lib", "closeOrder.ts"), path.join(TMP, "closeOrder.js"));
 transpile(path.join(FRONT, "lib", "api.ts"), path.join(TMP, "api.js"));
 const S = transpile(path.join(FRONT, "lib", "staleness.ts"), path.join(TMP, "staleness.js"));
 const Banner = transpile(path.join(FRONT, "components", "UnprotectedBanner.tsx"), path.join(TMP, "banner.js")).default;
@@ -47,7 +48,7 @@ check("橫幅：role=alert、黃色警告樣式、圖示", raw.includes('role="a
 check("橫幅：兩筆", text(e(Banner, { items: fx.two })).includes("TMFJ6 多 1 口、MXFJ6 空 2 口"));
 
 // 〈部位面板〉：hooks 換成替身，強制 state（順序：positions, margin, pnlList, error, quotes, dataAge, posAge, unprotected, cadence）
-const NAMES = ["positions", "margin", "pnlList", "error", "quotes", "dataAge", "posAge", "unprotected", "cadence"];
+const NAMES = ["positions", "margin", "pnlList", "error", "quotes", "dataAge", "posAge", "unprotected", "cadence", "closeNote"];
 function panel(forced) {
   let n = 0;
   React.useState = (init) => { const i = n++; return [Object.prototype.hasOwnProperty.call(forced, NAMES[i]) ? forced[NAMES[i]] : init, () => {}]; };

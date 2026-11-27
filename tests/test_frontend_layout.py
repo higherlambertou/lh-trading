@@ -65,7 +65,7 @@ def test_order_panel_form_is_not_split_by_reference_cards_and_has_no_default_sid
     assert 'const [action, setAction] = useState<Action | null>(null);' in src                 # 方向預設不選
     assert "const noSide = action == null;" in src and "busy || noSide ||" in src                 # 沒選就不能送
     assert "if (!action) return;\n    if (needsArm()) return;" in src                               # 期貨送單前再擋一次
-    assert 'if (!action || !deliveryMonth || strike === "" || !limitPrice) return;' in src        # 選擇權也是
+    assert 'if (!action || !deliveryMonth || strike === "" || !limit) return;' in src             # 選擇權也是（limit＝帶入價過期就當空的）
     # 順序：方向鈕 → 欄位 → 口數提示 → 今日判斷 → 送出鈕 → 下單前檢查 → 建議停損停利
     idx = [src.index(k) for k in ("{/* 買 / 賣 */}", "{/* 欄位 */}", "<SizeHint ", "<TodayHint />", "{/* 送出", "<PrecheckCard />", "<StopSuggestCard ")]
     assert idx == sorted(idx), idx
