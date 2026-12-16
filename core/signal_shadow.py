@@ -2,7 +2,8 @@
 只記錄與通知、**不下單**；每個訊號之後 60 分鐘的 1 分 K 都存下來，之後想算任何持有時間或停損停利組合都可以（結果在讀取時才算，定義改了不必重寫資料）。
 
 為什麼要有：歷史檢定（日盤 1,611 天）沒有找到優勢（毛報酬約 0，扣成本 ≈ −4 點）；夜盤沒有歷史可檢，只能累積前向資料；之後要在這個規則上加條件時，也要有帶時間戳的真實訊號可以回頭分析。
-三個變體（門檻 30／40／50 點，各自冷卻 30 分鐘）都記；通知預設只發 50 點那個（SHADOW_NOTIFY：`off` 或逗號分隔的點數，例如 `30,40,50`），日盤平均每個日盤約 2.6 則。
+三個變體（門檻 30／40／50 點，各自冷卻 30 分鐘）都記。**通知與紀錄分開**：通知沒有冷卻（使用者 2026-12-16 決定），收完的那一分鐘條件成立就發、下一分鐘還成立再發；
+預設只看 50 點門檻（SHADOW_NOTIFY：`off` 或逗號分隔的點數，例如 `30,40,50`）。夜盤可能一晚上百則（12/02～12/15 中位 46、最多 130）。
 資料庫：data/signals.db（前向資料，補不回來，有備份）。只讀本機資料庫與記憶體，不查券商、不碰下單。SIGNAL_SHADOW=false 關閉。"""
 from __future__ import annotations
 
@@ -31,7 +32,6 @@ ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "signals.db"
 POLL_SEC = 20.0
 N_SESSION = {"day": vw.DAY_MIN, "night": vw.NIGHT_MIN}
-FRESH_SEC = 300.0                        # 訊號那一分鐘收完之後這麼久內才通知（重啟後補記的舊訊號不通知）
 DONE_GRACE_SEC = 120.0                   # 60 分鐘的後續 K 棒都過去之後再多等一下才標成完成
 BASELINE_TTL = 6 * 3600.0
 SESSION_ZH = {"day": "日盤", "night": "夜盤"}
@@ -170,6 +170,7 @@ class ShadowEngine:
     def __init__(self, store: Optional[SignalStore] = None) -> None:
         self.store = store or default_store()
         self._prior: Optional[tuple[str, str, float, np.ndarray]] = None      # (時段, 時段代號, 建立時間, 前面各時段的窗口合計矩陣)
+        self._sent: set[int] = set()                                          # 已通知過的分鐘（ts）；重啟後由 notify 的 key 擋重複
 
     async def _prior_windows(self, session: str, key: str, now_ts: float, mstore: Any) -> np.ndarray:
         p = self._prior
@@ -223,21 +224,32 @@ class ShadowEngine:
                 if self.store.add(f"burst{pts}", ts, session, e.direction, e.move, e.ratio, float(a["c"][e.m])):
                     new.append({"rule": f"burst{pts}", "points": pts, "ts": ts, "session": session, "direction": e.direction, "move": e.move,
                                 "ratio": e.ratio, "close": float(a["c"][e.m])})
-        self._notify(new, now_ts)
+        self._notify(session, start, a["c"], ratio, now_ts)
         return new
 
-    def _notify(self, new: list[dict[str, Any]], now_ts: float) -> None:
-        want = notify_points()
-        by_ts: dict[int, dict[str, Any]] = {}
-        for s in new:
-            if s["points"] in want and now_ts - (s["ts"] + 60) <= FRESH_SEC:
-                by_ts[s["ts"]] = s                                  # new 依 POINTS 由小到大排，同一分鐘後面的蓋掉前面的＝通知取達到的最高門檻
-        for ts, s in sorted(by_ts.items()):
-            try:
-                title, body = message(s)
-                notify(title, body, key=f"shadow:{s['session']}:{ts}", cooldown=3600.0, priority="default")
-            except Exception:  # noqa: BLE001
-                logger.exception("影子訊號通知失敗（已忽略）")
+    def _notify(self, session: str, start: int, close: np.ndarray, ratio: np.ndarray, now_ts: float) -> None:
+        """最近收完的那一分鐘條件成立就通知（那根還沒寫進資料庫就看前一根）；同一分鐘只發一次。"""
+        want = sorted(notify_points())
+        m = int((now_ts - start) // 60) - 1
+        if not (0 <= m < len(close) and np.isfinite(close[m])):
+            m -= 1
+        ts = start + m * 60
+        if not want or not sr.W <= m < len(close) or ts in self._sent:
+            return
+        c0, c1, r = close[m - sr.W], close[m], ratio[m]
+        if not (np.isfinite(c0) and np.isfinite(c1) and np.isfinite(r) and c0 > 0 and r >= sr.VOL_RATIO):
+            return
+        mv = float((c1 - c0) / c0)
+        hit = [p for p in want if abs(mv) >= sr.threshold_pct(p)]
+        if not hit:
+            return
+        try:
+            title, body = message({"points": hit[-1], "ts": ts, "session": session, "direction": 1 if mv > 0 else -1, "move": mv,
+                                   "ratio": float(r), "close": float(c1)})           # 取達到的最高門檻
+            notify(title, body, key=f"shadow:{session}:{ts}", cooldown=3600.0, priority="default")
+            self._sent.add(ts)
+        except Exception:  # noqa: BLE001
+            logger.exception("影子訊號通知失敗（已忽略）")
 
     async def _update_pending(self, now_ts: float, mstore: Any) -> None:
         pend = await asyncio.to_thread(self.store.pending)

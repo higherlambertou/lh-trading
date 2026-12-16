@@ -96,7 +96,7 @@ NOW = START + 43 * 60 + 5                                     # 第 43 分鐘進
 
 # ── 偵測與記錄 ───────────────────────────────────────────────
 
-def test_a_burst_is_recorded_for_every_threshold_and_notified_once(env):
+def test_a_burst_is_recorded_for_every_threshold_and_notified_for_the_last_closed_minute(env):
     store, rec = env
     eng = sh.ShadowEngine(store)
     rows = prior_rows() + today_rows(42)
@@ -108,9 +108,9 @@ def test_a_burst_is_recorded_for_every_threshold_and_notified_once(env):
     assert len(store.rows()) == 3
     assert len(rec.calls) == 1                                                       # 預設只通知 50 點那個
     c = rec.calls[0]
-    assert c["key"] == f"shadow:day:{START + M0 * 60}" and c["priority"] == "default" and c["cooldown"] == 3600.0
-    assert "急漲" in c["title"] and "+60 點" in c["title"] and "2.3 倍" in c["title"]
-    assert "沒有下單" in c["message"] and "09:25" in c["message"] and "47,060" in c["message"] and "沒有找到優勢" in c["message"]
+    assert c["key"] == f"shadow:day:{START + 42 * 60}" and c["priority"] == "default" and c["cooldown"] == 3600.0
+    assert "急漲" in c["title"] and "+62 點" in c["title"] and "2.3 倍" in c["title"]
+    assert "沒有下單" in c["message"] and "09:27" in c["message"] and "47,062" in c["message"] and "沒有找到優勢" in c["message"]
 
 
 def test_the_same_signal_is_not_recorded_or_notified_twice(env):
@@ -119,8 +119,9 @@ def test_the_same_signal_is_not_recorded_or_notified_twice(env):
     rows = prior_rows() + today_rows(42)
     check(eng, NOW, rows)
     assert check(eng, NOW + 20, rows) == []
-    assert check(sh.ShadowEngine(store), NOW + 40, rows) == []                       # 重啟後重新偵測也不重複
-    assert len(store.rows()) == 3 and len(rec.calls) == 1
+    assert len(rec.calls) == 1                                                       # 同一分鐘不重發
+    assert check(sh.ShadowEngine(store), NOW + 40, rows) == []                       # 重啟後重新偵測也不重記
+    assert len(store.rows()) == 3 and rec.calls[-1]["key"] == rec.calls[0]["key"] and rec.calls[-1]["cooldown"] == 3600.0   # 重啟後靠 key 擋重複
 
 
 def test_old_signals_found_after_a_restart_are_recorded_but_not_notified(env):
@@ -128,6 +129,24 @@ def test_old_signals_found_after_a_restart_are_recorded_but_not_notified(env):
     late = START + (M0 + 30) * 60
     check(sh.ShadowEngine(store), late, prior_rows() + today_rows(M0 + 29))
     assert len(store.rows()) == 3 and rec.calls == []
+
+
+def test_notification_repeats_every_minute_while_the_condition_holds(env):
+    """沒有冷卻：跳價在第 M0 分鐘，之後 5 分鐘的窗口都還成立 → 每分鐘一則；紀錄仍只有一次。"""
+    store, rec = env
+    eng = sh.ShadowEngine(store)
+    for m in range(M0, M0 + 9):                                                      # 第 m 分鐘剛收完
+        rows = prior_rows() + today_rows(m)
+        for sec in (5, 25, 45):                                                      # 每 20 秒檢查一次
+            check(eng, START + (m + 1) * 60 + sec, rows)
+    assert [c["key"] for c in rec.calls] == [f"shadow:day:{START + m * 60}" for m in range(M0, M0 + 5)]
+    assert len(store.rows()) == 3
+
+
+def test_a_minute_not_yet_written_falls_back_to_the_previous_one(env):
+    store, rec = env
+    check(sh.ShadowEngine(store), START + 43 * 60 + 5, prior_rows() + today_rows(41))   # 第 42 分鐘還沒寫進來
+    assert [c["key"] for c in rec.calls] == [f"shadow:day:{START + 41 * 60}"]
 
 
 def test_notify_setting(env, monkeypatch):
@@ -138,7 +157,7 @@ def test_notify_setting(env, monkeypatch):
     store, rec = env
     monkeypatch.setenv("SHADOW_NOTIFY", "30,40,50")
     check(sh.ShadowEngine(store), NOW, prior_rows() + today_rows(42))
-    assert len(rec.calls) == 1 and "+60 點" in rec.calls[0]["title"]                  # 同一分鐘三個變體只通知一則
+    assert len(rec.calls) == 1 and "+62 點" in rec.calls[0]["title"]                  # 同一分鐘三個變體只通知一則
     assert "≥ 50 點" in rec.calls[0]["message"]                                        # 而且是達到的最高門檻那個
     store2, rec2 = sh.SignalStore(store.path.with_name("b.db")), Rec()
     sh.notify = rec2
