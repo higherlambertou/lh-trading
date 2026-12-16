@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from api.routes_position import _cache as position_cache
 from api.routes_strategy import strategy_engine
-from core import forecast_log, precheck, range_suggest, stop_suggest, volume_profile
+from core import forecast_log, precheck, range_suggest, stop_suggest, trend_watch, volume_profile
 from core.broker import broker
 from core.daily_summary import TICK_SEC, market_state
 from core.flow_store import flow_recorder
@@ -252,3 +252,10 @@ async def get_replay(
         return rep
 
     return await asyncio.to_thread(work)                     # 檢定是 CPU 運算，別卡住 event loop
+
+
+@router.get("/trend")
+async def trend() -> dict[str, Any]:
+    """中長期趨勢（發現 84）：只顯示。讀本機期交所日行情，資料沒變就用快取。"""
+    r = await asyncio.to_thread(trend_watch.trend_watch.result)
+    return {"available": r is not None, **(r or {})}

@@ -331,6 +331,11 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
 > `broker.kbars()` 會佔住 worker（單執行緒）、下單指令排隊，所以只在盤前/盤後用；
 > `POST /api/market/refresh` 有策略執行中時預設回 409（`?force=true` 才強制）。
 
+### 中長期趨勢與參考進場訊號（發現 83、84）
+
+- **中長期趨勢**（`core/trend_watch.py`、`GET /api/market/trend`、〈市場〉分頁 `TrendCard.tsx`）：TX 日盤收盤串接（`core/trend_study.build_series`），200 日線／120 日動能／55 日通道三取二，季線只顯示。期交所檔案變了才重算（背景執行緒）；翻轉才通知，狀態在 `data/trend_state.json`（只有正式盤寫）。`lh-crypto/lhcrypto/monitor/trend.py` 是同一套定義，改一邊要改另一邊。
+- **參考進場訊號**（`core/ref_rules.py` 規則、`ref_history.py` 歷史成績、`ref_signals.py` 引擎、`GET /api/signals/reference`）：開盤區間突破／VWAP 回歸／均線交叉，歷史上和隨機方向沒有差別。**`main.py` 沒有啟動引擎**；要啟用是 `loop.create_task(ref_signal_loop(market_state.store))` 並登記 `task_watch`，走勢圖標記還沒做。
+
 ---
 
 ## Shioaji 連線數上限的完整說明（孤兒 worker）

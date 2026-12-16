@@ -1,5 +1,6 @@
 import type { BarsResponse } from "./chart";
 import type { SystemHealth } from "./systemHealth";
+import type { TrendData } from "./trend";
 import type { OptionSeries } from "./optionSeries";
 // 後端位址依「載入此頁面的 host」自動推導，而不是寫死／烤進 bundle：
 // 本機開 localhost:3002 → 打 localhost:8002；手機開 100.97.169.26:3002 → 打 100.97.169.26:8002。
@@ -405,6 +406,8 @@ export const api = {
       req<BarsResponse>(`/market/bars?${new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`),
     // 機率範圍帶：只讀本機資料庫與記憶體，一次回五組（5／15／30／60 分鐘與到收盤）
     range: () => req<RangeData>("/market/range"),
+    // 中長期趨勢（只顯示）：台指日線的四個指標
+    trend: () => req<TrendData>("/market/trend"),
     // 價量分布（只顯示）：一個時段（日盤／夜盤）逐筆成交依價格彙總的量、POC、價值區，以及前一個日盤的價位；只讀本機資料庫，後端有快取
     profile: (q: { code?: string; session?: string; pbin?: number; date?: string } = {}) =>
       req<ProfileData>(`/market/profile?${new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`),
