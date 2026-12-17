@@ -57,6 +57,15 @@ def _since(s: np.ndarray, dates: list[str]) -> str:
     return dates[j]
 
 
+def flip_level(c: np.ndarray, ch_state: float) -> float:
+    """明天收盤高於這個價＝三取二偏多、不高於＝偏空。三個指標各有一個「過了就投多」的門檻（200 日線：前 199 日平均；
+    120 日動能：第 120 個收盤之前那天；55 日通道：目前偏空要過前 55 日高、目前偏多守住前 55 日低），三取二＝取中位數。"""
+    ma = float(c[-(ts.MA_WINDOW - 1):].mean())
+    mom = float(c[-ts.TS_LOOKBACK])
+    ch = float(c[-ts.DONCHIAN:].max() if ch_state < 0 else c[-ts.DONCHIAN:].min())
+    return float(np.median([ma, mom, ch]))
+
+
 def analyze(dates: list[str], c: np.ndarray) -> Optional[dict[str, Any]]:
     """dates／c：逐日的連續收盤指數（舊到新）。資料不足以算三個指標就回 None。"""
     if len(c) < ts.MA_WINDOW:
@@ -68,6 +77,7 @@ def analyze(dates: list[str], c: np.ndarray) -> Optional[dict[str, Any]]:
     ind = {k: {"name": NAMES[k], "side": None if np.isnan(s[-1]) else int(s[-1]), "since": None if np.isnan(s[-1]) else _since(s, dates),
                "votes": k in VOTERS} for k, s in sig.items()}
     return {"date": dates[-1], "side": int(v[-1]), "since": _since(v, dates), "indicators": ind,
+            "flip_pct": flip_level(c, sig["ch55"][-1]) / float(c[-1]) - 1,
             "dist_ma200": float(c[-1] / c[-ts.MA_WINDOW:].mean() - 1), "dist_ma60": float(c[-1] / c[-60:].mean() - 1),
             "returns": {k: float(c[-1] / c[-1 - n] - 1) for k, n in RETURNS if len(c) > n},
             "from_high": float(c[-1] / c[-YEAR:].max() - 1)}
@@ -82,6 +92,7 @@ def compute(directory: Path = TX_DIR) -> Optional[dict[str, Any]]:
     if out:
         last = contracts[out["date"]]
         out["close"] = last[min(last)][1]                       # 顯示用：最近月的實際收盤價
+        out["flip_price"] = out["close"] * (1 + out["flip_pct"])   # 串接指數的比例換回實際點數
     return out
 
 
@@ -89,11 +100,20 @@ def side_text(side: int) -> str:
     return "偏多" if side > 0 else "偏空"
 
 
+def flip_text(r: dict[str, Any]) -> str:
+    """「收盤站上 X（+Y%）才翻多」；還沒有實際價位回空字串。"""
+    px = r.get("flip_price")
+    if not px:
+        return ""
+    verb = "站上" if r["side"] < 0 else "跌破"
+    return f"日盤收盤{verb} {px:,.0f}（{r['flip_pct']:+.1%}）才翻{'多' if r['side'] < 0 else '空'}"
+
+
 def flip_message(r: dict[str, Any]) -> tuple[str, str]:
     parts = "、".join(f"{v['name']} {'多' if v['side'] > 0 else '空'}" for v in r["indicators"].values() if v["votes"] and v["side"])
     return (f"📊 台指中長期趨勢翻轉：{side_text(-r['side'])} → {side_text(r['side'])}",
             f"到 {r['date']} 日盤收盤 {r.get('close', 0):,.0f}。{parts}（三取二）。距 200 日線 {r['dist_ma200']:+.1%}、近 3 個月 {r['returns'].get('3m', 0):+.1%}。\n"
-            "這是落後指標，只說現在的方向；歷史檢驗沒有過關。只是參考，沒有下單。")
+            f"{flip_text(r)}。\n這是落後指標，只說現在的方向；歷史檢驗沒有過關。只是參考，沒有下單。")
 
 
 def check_flip(r: dict[str, Any], path: Path = STATE_PATH) -> bool:

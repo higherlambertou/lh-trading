@@ -267,6 +267,79 @@ def collectors(conn: sqlite3.Connection, t: float, heartbeat: Optional[float]) -
             "problems": [c["name"] for c in out if c["fails"] >= 1]}
 
 
+# ── 中長期籌碼（趨勢卡用，只描述現況）──────────────────────────────
+
+TREND_WINDOWS = (20, 60)                                                 # 交易日
+TREND_CHIPS_CACHE_SEC = 600.0
+_trend_cache: dict[str, Any] = {"key": None, "at": 0.0, "data": None}
+
+
+def _history(conn: sqlite3.Connection, source: str, series: str, t: float) -> dict[str, float]:
+    return {d: v for d, v in _vals(latest_points(conn, source, series, t, 100_000)) if v is not None}
+
+
+def _rank(values: list[float], x: float) -> float:
+    """x 在 values 裡的百分位（小於等於 x 的比例）。"""
+    return round(sum(v <= x for v in values) / len(values), 3)
+
+
+def _foreign_trend(conn: sqlite3.Connection, t: float) -> Optional[dict[str, Any]]:
+    """外資台指期淨部位（大台當量＝大台＋小台/4＋微台/20）。微台開始有資料之後缺任何一種的日子整天略過，不補 0。"""
+    tx, mtx, tmf = (_history(conn, "taifex", f"futinst.{c}.foreign.net_oi_lots", t) for c in ("TX", "MTX", "TMF"))
+    tmf_from = min(tmf) if tmf else None
+    net = {}
+    for d in sorted(set(tx) & set(mtx)):
+        micro = tmf_from is not None and d >= tmf_from
+        if micro and d not in tmf:
+            continue
+        net[d] = tx[d] + mtx[d] / 4 + (tmf[d] / 20 if micro else 0)
+    if not net:
+        return None
+    days, v = list(net), list(net.values())
+    out: dict[str, Any] = {"date": days[-1], "since": days[0], "net_lots": round(v[-1]), "rank": _rank(v, v[-1])}
+    for n in TREND_WINDOWS:
+        out[f"chg{n}"] = round(v[-1] - v[-1 - n]) if len(v) > n else None
+    return out
+
+
+def _margin_trend(conn: sqlite3.Connection, t: float) -> Optional[dict[str, Any]]:
+    """融資金額餘額的 20／60 日變化（和同一段加權指數的漲跌並列），以及這個變化在歷史上的百分位。"""
+    bal = _history(conn, "twse", "margin.financing_amt.today_balance", t)
+    idx = _history(conn, "twse", "taiex.close", t)
+    if not bal:
+        return None
+    days, v = list(sorted(bal)), [bal[d] for d in sorted(bal)]
+    out: dict[str, Any] = {"date": days[-1], "since": days[0], "balance_100m": round(v[-1] / 1e5, 1)}           # 仟元 → 億元
+    for n in TREND_WINDOWS:
+        if len(v) <= n or not v[-1 - n]:
+            out[f"chg{n}"] = out[f"rank{n}"] = out[f"index{n}"] = None
+            continue
+        history = [v[i] / v[i - n] - 1 for i in range(n, len(v)) if v[i - n]]
+        a, b = idx.get(days[-1]), idx.get(days[-1 - n])
+        out[f"chg{n}"], out[f"rank{n}"], out[f"index{n}"] = v[-1] / v[-1 - n] - 1, _rank(history, history[-1]), a / b - 1 if a and b else None
+    return out
+
+
+def trend_chips(now: Optional[float] = None, path: Optional[Path] = None) -> dict[str, Any]:
+    """趨勢卡的中長期籌碼。和面板同樣的可見規則（顯示「現在已知」的），**永遠不丟例外**；10 分鐘快取（資料一天才變一次）。"""
+    now = time.time() if now is None else now
+    path = path or default_path()
+    if _trend_cache["key"] == str(path) and now - _trend_cache["at"] < TREND_CHIPS_CACHE_SEC:
+        return _trend_cache["data"]
+    if not path.exists():
+        return {"available": False, "reason": f"找不到資料庫 {path}"}
+    try:
+        with closing(connect_ro(path)) as conn:
+            if int(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]) > SUPPORTED_SCHEMA:
+                return {"available": False, "reason": "intel.db 的版本比這邊認得的新"}
+            data = {"available": True, "foreign": _foreign_trend(conn, now), "margin": _margin_trend(conn, now)}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("中長期籌碼讀取失敗", exc_info=True)
+        return {"available": False, "reason": f"{type(e).__name__}: {e}"}
+    _trend_cache.update(key=str(path), at=now, data=data)
+    return data
+
+
 # ── 組起來 ───────────────────────────────────────────────────────
 
 def _heartbeat(path: Path) -> Optional[float]:

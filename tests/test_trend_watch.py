@@ -135,3 +135,21 @@ def test_display_only():
         assert not [m for m in imports(p) if "trend_watch" in m], p
     assert not [m for m in imports(ROOT / "core" / "trend_watch.py")
                 if m.startswith(("strategies", "core.broker", "core.manual_monitor", "api"))]
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_flip_level_matches_brute_force(seed):
+    """翻轉價：明天收盤在它上面就偏多、下面就偏空（和把那個價接上去重算一次一致）。"""
+    rng = np.random.default_rng(seed)
+    c = 100 * np.cumprod(1 + rng.normal(0.001 if seed % 2 else -0.001, 0.02, 320))
+    d = days(321)
+    level = tw.flip_level(c, tw.signals(c)["ch55"][-1])
+    for p in (level * 1.001, level * 0.999, level * 1.3, level * 0.7):
+        got = tw.analyze(d, np.append(c, p))["side"]
+        assert got == (1 if p > level else -1), (seed, p, level)
+
+
+def test_flip_text():
+    assert tw.flip_text({"side": -1, "flip_price": 40000.4, "flip_pct": 0.0861}) == "日盤收盤站上 40,000（+8.6%）才翻多"
+    assert tw.flip_text({"side": 1, "flip_price": 35000, "flip_pct": -0.05}) == "日盤收盤跌破 35,000（-5.0%）才翻空"
+    assert tw.flip_text({"side": 1}) == ""

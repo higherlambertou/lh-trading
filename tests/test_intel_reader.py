@@ -455,3 +455,32 @@ def test_an_unavailable_result_is_never_served_from_the_cache(tmp_path):
     path.unlink()
     make_db(path, version=1).close()                                                                         # 10 秒內換成可以讀的資料庫：不能還在回舊的「不可用」
     assert ir.summary(NOW + 1, path)["available"] is True
+
+
+# ── 中長期籌碼（趨勢卡）──────────────────────────────────────
+
+def test_trend_chips_equivalent_lots_changes_and_ranks(db, tmp_path):
+    ir._trend_cache.update(key=None, at=0.0, data=None)
+    days = [(date(2026, 1, 1) + timedelta(days=i)).isoformat() for i in range(70)]
+    for i, d in enumerate(days):
+        obs(db, "taifex", "futinst.TX.foreign.net_oi_lots", d, -1000 - 10 * i, NOW - H)
+        obs(db, "taifex", "futinst.MTX.foreign.net_oi_lots", d, -400, NOW - H)
+        if i >= 30 and i != 50:                                              # 微台晚開始、中間缺一天
+            obs(db, "taifex", "futinst.TMF.foreign.net_oi_lots", d, -2000, NOW - H)
+        obs(db, "twse", "margin.financing_amt.today_balance", d, 1_000_000 + 1000 * i, NOW - H)
+        obs(db, "twse", "taiex.close", d, 100.0 + i, NOW - H)
+    c = ir.trend_chips(NOW, tmp_path / "intel.db")
+    f = c["foreign"]
+    assert f["date"] == days[-1] and f["net_lots"] == round(-1690 - 100 - 100) and f["since"] == days[0] and f["rank"] == round(1 / 69, 3)
+    assert f["chg20"] == -210 and f["chg60"] == round(-1890 - (-1080 - 100))  # 缺的那天整天略過，往前數的是「有資料的日子」
+    m = c["margin"]
+    assert m["balance_100m"] == 10.7 and m["chg20"] == pytest.approx(1_069_000 / 1_049_000 - 1) and m["index20"] == pytest.approx(169 / 149 - 1)
+    assert m["rank20"] == round(1 / 50, 3)                                    # 固定增加量 → 百分比變化一路遞減，最新的最小
+
+
+def test_trend_chips_short_history_and_missing_database(db, tmp_path):
+    ir._trend_cache.update(key=None, at=0.0, data=None)
+    obs(db, "twse", "margin.financing_amt.today_balance", "2026-10-16", 500.0, NOW - H)
+    c = ir.trend_chips(NOW, tmp_path / "intel.db")
+    assert c["foreign"] is None and c["margin"]["chg20"] is None and c["margin"]["index60"] is None
+    assert ir.trend_chips(NOW, tmp_path / "nope.db")["available"] is False

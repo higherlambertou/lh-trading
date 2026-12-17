@@ -1,7 +1,7 @@
 """傍晚摘要（update.md 發現 68）：每個交易日一則 Telegram，給夜盤用。只通知、不影響任何交易決策。
 
 內容：今晚夜盤預期振幅與下一個日盤預期振幅（core/precheck.evening，發現 67／55）、今天日盤實際走多少 vs 早上的預期（core/forecast_log）、
-36 小時內的 CPI／非農／FOMC（與下單前檢查同一份）、預測命中率。訊息不放權益。
+36 小時內的 CPI／非農／FOMC（與下單前檢查同一份）、預測命中率、最後一行中長期趨勢（core/trend_watch，發現 84）。訊息不放權益。
 時間：EVENING_BRIEF_TIME（預設 1620；期交所約 16:10 公布當天的臺指 VIX、lh-intel 約 16:15 抓到）以後；夜盤預測還沒好就等，
 到 WAIT_UNTIL（17:30）還沒有就照發、寫明原因；21:00 以後不補。一天一則（冷卻 key 跨重啟）。EVENING_BRIEF=false 關閉；模擬盤不推播。"""
 from __future__ import annotations
@@ -58,6 +58,17 @@ def today_vs_forecast(db_path: Path, today: str, bars: list[dict[str, Any]]) -> 
     return {"lo": r[0], "mid": r[1], "hi": r[2], "actual": fl.realized_day(bars, today)}
 
 
+def trend_line(r: Optional[dict[str, Any]], today: str) -> Optional[str]:
+    """中長期趨勢一行；沒有資料回 None。日資料不是今天的就標出日期。"""
+    if not r:
+        return None
+    from core import trend_watch
+    stale = "" if r["date"] == today else f"，日資料到 {r['date'][5:]}"
+    flip = trend_watch.flip_text(r)
+    return (f"📈 中長期趨勢：{trend_watch.side_text(r['side'])}（{r['since'][5:]} 起{stale}）"
+            + (f"；{flip}" if flip else "") + "。落後指標，只供參考。")
+
+
 def compose(d: dict[str, Any]) -> tuple[str, str]:
     lines: list[str] = []
     ev = d.get("evening") or {}
@@ -91,6 +102,9 @@ def compose(d: dict[str, Any]) -> tuple[str, str]:
     if parts:
         lines.append("預測驗證：" + "、".join(parts) + "（模型說應約 68%）")
     lines.append("這是會走多遠的尺度，不是方向訊號。")
+    trend = trend_line(d.get("trend"), d["date"])
+    if trend:
+        lines.append(trend)
     dd = date.fromisoformat(d["date"])
     return f"🌆 傍晚摘要 {dd.month}/{dd.day}（{_WD_ZH[dd.weekday()]}）", "\n".join(lines)
 
@@ -135,6 +149,11 @@ def gather_all(now: float, store: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         out["today"] = None
     out["hits"] = forecast_log.summary(store.path)
+    try:
+        from core import trend_watch
+        out["trend"] = trend_watch.trend_watch.result() if trend_watch.enabled() else None
+    except Exception:  # noqa: BLE001
+        out["trend"] = None
     return out
 
 

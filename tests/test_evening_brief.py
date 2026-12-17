@@ -48,6 +48,15 @@ def test_compose_missing_pieces():
     assert "→ 落在區間內" in b3
 
 
+def test_trend_line():
+    r = {"date": "2026-10-22", "side": -1, "since": "2026-09-16", "flip_price": 47530.2, "flip_pct": 0.291}
+    _, body = eb.compose(data(trend=r))
+    assert body.splitlines()[-1] == "📈 中長期趨勢：偏空（09-16 起）；日盤收盤站上 47,530（+29.1%）才翻多。落後指標，只供參考。"
+    _, old = eb.compose(data(trend={**r, "date": "2026-10-21", "side": 1, "flip_price": None}))
+    assert old.splitlines()[-1] == "📈 中長期趨勢：偏多（09-16 起，日資料到 10-21）。落後指標，只供參考。"
+    assert "中長期趨勢" not in eb.compose(data(trend=None))[1] and "中長期趨勢" not in eb.compose(data())[1]
+
+
 @pytest.fixture
 def sent(monkeypatch):
     out = []

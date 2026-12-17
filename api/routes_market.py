@@ -258,4 +258,4 @@ async def get_replay(
 async def trend() -> dict[str, Any]:
     """中長期趨勢（發現 84）：只顯示。讀本機期交所日行情，資料沒變就用快取。"""
     r = await asyncio.to_thread(trend_watch.trend_watch.result)
-    return {"available": r is not None, **(r or {})}
+    return {"available": r is not None, "risk_pct": stop_suggest.risk_pct(), **(r or {})}
