@@ -688,7 +688,7 @@
 
 ## 更新紀錄（新 → 舊）
 
-### 2026-12-17 — 趨勢卡再加三樣＋後端恢復通知＋前端 swc 修好（發現 86；未 commit、待部署）
+### 2026-12-17 — 趨勢卡再加三樣＋後端恢復通知＋前端 swc 修好（發現 86；ed2e4c8；12-17 15:10 已部署：前端 build＋重啟、後端重啟、lh-crypto 提醒行程重啟 ce836e5）
 - **順勢改買選擇權**（`TrendCard.tsx` 的 `OptionIdea`／`OptionResult`，純前端、不動後端）：偏空買賣權、偏多買買權；選約 2／3／6 個月的月選（`pickMonthly`，剩 14 天以上、最接近的一個）與價外／價平，**按下去才查一次**選擇權鏈（`api.options.series()`＋`api.options.calc()`，後端 5 秒快取、不輪詢）。顯示履約價、權利金、1 口最大虧損與占權益、單筆風險內可買幾口（權益取不到不給口數）、損益兩平、每天時間價值、價差。**只算不下單**（`test_frontend_trend.py` 靜態檢查不得出現 `api.order`）。
   實測（12-17 14:10，正式盤唯讀）：3 個月 Δ0.3 賣權 35,800 權利金 1,650 點＝1 口 8.25 萬、約權益 2 倍、1% 風險可買 0 口——**選擇權也放不進目前的資金**。卡片上寫明「不是優勢」（發現 30：買方平均略虧）。
 - **走勢圖**：`core/trend_watch.chart_series` 在 `/api/market/trend` 多帶約 260 天的收盤、200 日線、季線（串接指數 × 同一個換算比例換成實際點數，和翻轉價對得上）；前端 `TrendChart`（lightweight-charts）畫三條線＋翻轉價虛線（用資料線，座標軸會包進它，一眼看出離現價多遠）。
@@ -696,7 +696,7 @@
 - **後端恢復通知**（`core/outage_notice.py`，`OUTAGE_NOTICE=false` 關閉）：每 30 秒寫心跳 `data/heartbeat_<live|sim>.json`，正常關閉時記 `clean=true`；啟動時若上次**不是正常關閉**且停了 ≥10 分鐘才通知「停了約 N 分鐘」（機器重開、斷電、當機）；迴圈自己發現停了 ≥10 分鐘（睡眠、整個行程被凍住）也通知。換證／換月／手動停止再啟動都是正常關閉、watchdog 凍結重啟只停 1 分鐘上下，都不會吵。緣由：12-17 機器重開，後端停了約 30 分鐘（10:06～10:37），空手所以持倉保護報告沒有說話，是事後才發現。lh-intel 本來就有同類通知（心跳＋「收集器重新啟動」＋收集器「已恢復」），沒改。已登記 `task_watch`。
 - **前端 swc 警告（`@next/swc-darwin-arm64 not installed`）處理掉了**：`node_modules/@next/swc-darwin-arm64` 只剩 README 與 package.json、缺 `next-swc.darwin-arm64.node`（安裝不完整），Next 一直退回 WASM 版 swc（`isWasm true`）——build 能成功但較慢、Turbopack 不能用。從 npm 下載同版本（16.2.6）核對 lock 檔的 integrity 後把原生檔放回去，`isWasm false`；預覽副本 `next build --webpack` 約 6 秒、沒有警告。`node_modules` 在 .gitignore，所以換機器或重裝仍可能遇到——症狀是 build 出現該警告，修法同上（`npm pack @next/swc-darwin-arm64@<next 版本>`、核對 integrity、複製 .node 檔）或乾淨重裝 `npm ci`。
 - 測試：lh-trading 2652 項（含新增 `test_outage_notice.py` 10 項、`test_trend_watch.py` +9 項、`trend_check.js` 53→83 項）；lh-crypto 全過（`test_trend.py` +5 項）；變異測試 17 個全抓到（一個等價變異改掉程式碼）。預覽截圖（桌面＋手機寬度）看過：走勢圖、翻轉價虛線、試算結果都正常。
-- 部署待你說：前端要 build＋重啟 `com.lh.trading.frontend`；後端要重啟才有走勢資料與恢復通知（挑 14:00～14:50 空手的空檔）；lh-crypto 提醒行程要重啟才有接近翻轉價提醒。**加密貨幣儀表板的走勢圖還沒做**（`page.html` 每次請求都現讀、改了就上線，要先預覽給你確認）。
+- 部署（12-17 15:08 空手、夜盤剛開）：前端 build（原生 swc、無警告）＋重啟；後端正常關閉後由 watchdog 15:09:25 重啟、15:09:41 連上券商（`/api/market/trend` 有 260 天走勢、`heartbeat_live.json` 與 `trend_state.json` 的 `near` 欄位已寫入）；lh-crypto 提醒行程重啟（`near` 要等下一個 UTC 日收盤、即台北 08:00 之後才會寫進狀態檔）。**加密貨幣儀表板的走勢圖還沒做**（`page.html` 每次請求都現讀、改了就上線，要先預覽給你確認）。
 
 ### 2026-12-16（續 4）— 趨勢卡：抱單風險試算、中長期籌碼、傍晚摘要加一行（eec4d28；12-17 10:40 已部署：前端 build＋重啟，後端 10:37 重啟時已載入，加密貨幣儀表板與提醒行程重啟、7d6fd63）
 - **翻轉價**：日盤收盤過了才改方向的價位（三個指標各自的翻多門檻取中位數，25 組隨機序列與暴力重算一致）；卡片、翻轉通知、傍晚摘要都用它。現況要站上 47,530（+29%）。
