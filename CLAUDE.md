@@ -100,6 +100,7 @@ cd frontend && npm run dev      # 開發；正式用 npm run build && npm run st
 - **持倉保護**：手動停損監控落地（`data/manual_watches_<mode>.json`）、重啟後與券商部位對帳恢復（`reconcile`：部位不在的舊監看一律丟掉）；**策略不自動恢復**；新增 `ManualWatch` 欄位要決定進不進 `_SAVED_FIELDS`。
 - **換月**（`core/rollover.py`，發現 38）：後端偵測訂閱的近月已結算 → `/api/health` 帶 `restart_wanted` → watchdog 正常關閉重啟；只在合約檔更新後的時間點試，四次不成就通知放棄。`ROLLOVER_RESTART=false` 關閉。
 - **每天換證重啟**（`core/relogin.py`，發現 80）：shioaji 登入 token 只有 24 小時、到期 SDK 斷線不重登；後端在空手的空檔（14:00～14:50，補救 08:00～08:30）用同一條 `restart_wanted=relogin` 路徑要求 watchdog 重啟，讓到期永遠落在空檔。**空手檢查只讀快取**（部位、委託、監控、策略），查不到就不重啟；`RELOGIN_RESTART=false` 關閉。手動重啟後端最好也挑這個空檔。
+- **後端恢復通知**（`core/outage_notice.py`，發現 86）：心跳檔＋啟動時「不是正常關閉且停了 ≥10 分鐘」才通知；**關機一定要走 lifespan 的 `mark_clean()`**，否則每次有計畫的重啟都會被當成當機。
 - **背景工作**：main.py 新增背景工作一律加進 `task_watch.register` 的清單（意外停止才會被發現；`tests/test_system_health.py` 檢查）。
 - **帳務查詢頻率**（`positions_refresh_loop` 等）：worker 單執行緒，查詢期間下單會排隊；**加輪詢或縮短間隔前先估總和**（見下方上限表）。`broker.kbars()` 只在盤前／盤後用。
 
@@ -120,7 +121,7 @@ cd frontend && npm run dev      # 開發；正式用 npm run build && npm run st
 - **市場狀態**（Hurst＋IV）預設只顯示＋警告（`MARKET_STATE_GATE=off` 關警告）。**不要把 `hurst_analyzer` 搬回 `~/Downloads` 舊版**（R/S 估計器偏誤）；60 根窗口的 H 雜訊約 ±0.13，看 z 值。
 - **建議停損停利**：σ 定義必須與 `stop_calibration.trailing_sigma` 一致；`stop_calibration.json` 是事先登記、跑一次的表，**不要為了數字好看重算**（重算先重新登記）；**勝率不是優勢**——進場沒有資訊時每筆期望值＝−成本。
 - **機率範圍帶**（發現 48）：σ 與建議停損停利共用同一個定義；`range_calibration.json` 是事先登記、跑一次的表（樣本外 44／48 格過），**不要為了數字好看重算**；只說會走多遠、不說方向，**不要當進場訊號**；策略／風控／下單模組不得引用（`tests/test_range_suggest.py` 靜態檢查）。
-- **中長期趨勢**（發現 84，`core/trend_watch.py`）：**只顯示＋翻轉通知＋傍晚摘要一行**；卡片另有翻轉價、抱單風險試算（只算不擋單）、中長期籌碼（`intel_reader.trend_chips`）；三取二檢驗只到「線索」沒過關（發現 85，只跑一次）；策略／風控／下單不得引用。參考進場訊號（發現 83，`core/ref_*.py`）寫好但 `main.py` **沒有啟動**（使用者還沒要）。
+- **中長期趨勢**（發現 84，`core/trend_watch.py`）：**只顯示＋翻轉通知＋傍晚摘要一行**；卡片另有翻轉價、抱單風險試算（只算不擋單）、中長期籌碼（`intel_reader.trend_chips`）；另有走勢圖、順勢改買選擇權試算（按下才查一次鏈、只算不下單）、離翻轉價 5% 內提醒（7% 外才重新武裝）；三取二檢驗只到「線索」沒過關（發現 85，只跑一次）；策略／風控／下單不得引用。參考進場訊號（發現 83，`core/ref_*.py`）寫好但 `main.py` **沒有啟動**（使用者還沒要）。
 - **價量分布**（發現 77，`core/volume_profile.py`）：**只顯示**（走勢圖右側每個價位的量＋前一個日盤的 POC／價值區線）；讀 `ticks.db` 要用唯讀、在 `asyncio.to_thread`；策略／風控／下單不得引用（`tests/test_volume_profile.py` 靜態檢查）；歷史檢驗（發現 78）沒有發現預測力，**不要當進場訊號**。
 - **口數提示**（發現 51，`core/position_size.py`）：**只顯示、不擋單**（下單面板的口數欄旁）；風險＝(停損＋緩衝)×每點價值，沒有停損登記的部位風險未知、只列出不計入；權益取不到或過期、停損沒填一律不給口數（fail-closed）。要做成真正擋單的獨立風控層（《部位大小控管》需求文件）會動到下單路徑，先討論；`tests/test_position_size.py` 靜態檢查下單與策略路徑沒有引用它。
 - **前端慣例**（2026-11-12）：說明文字（方法／免責／資料來源）一律 `className="help"`（頁首「說明」開關、預設收起；數字與警告不能收進去）；下單面板方向預設不選、參考卡在送出鈕下面、不用 sticky；可橫捲表格用 `scroll-x`（`tests/test_frontend_layout.py`）。

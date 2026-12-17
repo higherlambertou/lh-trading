@@ -29,6 +29,9 @@ VOTERS = {"ma200": "200 日線", "mom120": "120 日動能", "ch55": "55 日通�
 NAMES = {**VOTERS, "ma60": "季線（60 日）"}
 RETURNS = (("1m", 21), ("3m", 63), ("6m", 126), ("1y", 250))
 YEAR = 250
+NEAR_PCT = 0.05            # 離翻轉價 5% 內提醒一次
+NEAR_REARM_PCT = 0.07      # 拉開到 7% 以外才重新武裝（避免在 5% 附近來回抖動一直通知）
+CHART_DAYS = 260           # 走勢圖：約一年的日線
 
 
 def enabled() -> bool:
@@ -66,6 +69,26 @@ def flip_level(c: np.ndarray, ch_state: float) -> float:
     return float(np.median([ma, mom, ch]))
 
 
+def rolling_mean(c: np.ndarray, n: int) -> np.ndarray:
+    """n 日簡單移動平均；前 n−1 天不足為 NaN。"""
+    out = np.full(len(c), np.nan)
+    if len(c) >= n:
+        cs = np.cumsum(np.insert(c.astype(float), 0, 0.0))
+        out[n - 1:] = (cs[n:] - cs[:-n]) / n
+    return out
+
+
+def chart_series(dates: list[str], c: np.ndarray, scale: float = 1.0, days: int = CHART_DAYS) -> dict[str, Any]:
+    """走勢圖資料（最近 days 天）：串接指數 × scale 換成實際點數的收盤、200 日線、季線（和翻轉價同一個換算，所以線和價位對得上）。"""
+    ma200, ma60 = rolling_mean(c, ts.MA_WINDOW), rolling_mean(c, 60)
+    k = max(0, len(c) - days)
+
+    def cut(a: np.ndarray) -> list[Optional[float]]:
+        return [None if np.isnan(x) else round(float(x) * scale, 1) for x in a[k:]]
+
+    return {"dates": dates[k:], "close": cut(c), "ma200": cut(ma200), "ma60": cut(ma60)}
+
+
 def analyze(dates: list[str], c: np.ndarray) -> Optional[dict[str, Any]]:
     """dates／c：逐日的連續收盤指數（舊到新）。資料不足以算三個指標就回 None。"""
     if len(c) < ts.MA_WINDOW:
@@ -93,6 +116,7 @@ def compute(directory: Path = TX_DIR) -> Optional[dict[str, Any]]:
         last = contracts[out["date"]]
         out["close"] = last[min(last)][1]                       # 顯示用：最近月的實際收盤價
         out["flip_price"] = out["close"] * (1 + out["flip_pct"])   # 串接指數的比例換回實際點數
+        out["chart"] = chart_series(series["dates"], series["close_index"], out["close"] / float(series["close_index"][-1]))
     return out
 
 
@@ -116,12 +140,27 @@ def flip_message(r: dict[str, Any]) -> tuple[str, str]:
             f"{flip_text(r)}。\n這是落後指標，只說現在的方向；歷史檢驗沒有過關。只是參考，沒有下單。")
 
 
+def _load_state(path: Path) -> dict[str, Any]:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(path: Path, d: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d), encoding="utf-8")
+    tmp.replace(path)
+
+
 def check_flip(r: dict[str, Any], path: Path = STATE_PATH) -> bool:
     """和上次記的方向不同就通知。第一次（或狀態檔壞掉）只記基準；比上次舊的資料不動。回傳有沒有通知。"""
+    st = _load_state(path)
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        old_side, old_date = int(saved["side"]), str(saved["date"])
-    except (OSError, ValueError, KeyError, TypeError):
+        old_side, old_date = int(st["side"]), str(st["date"])
+    except (KeyError, ValueError, TypeError):
         old_side, old_date = None, ""
     if r["date"] <= old_date:
         return False
@@ -129,11 +168,40 @@ def check_flip(r: dict[str, Any], path: Path = STATE_PATH) -> bool:
     if flipped:
         title, body = flip_message(r)
         notify(title, body, key=f"trend:tx:{r['date']}", cooldown=86400.0, priority="default")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"date": r["date"], "side": r["side"]}), encoding="utf-8")
-    tmp.replace(path)
+    _save_state(path, {**st, "date": r["date"], "side": r["side"]})          # 保留 near 等其他欄位
     return flipped
+
+
+def near_message(r: dict[str, Any]) -> tuple[str, str]:
+    return (f"📍 台指接近趨勢翻轉價（差 {abs(r['flip_pct']):.1%}）",
+            f"到 {r['date']} 日盤收盤 {r.get('close', 0):,.0f}，目前{side_text(r['side'])}；{flip_text(r)}。\n"
+            "差距這麼小時，一兩天的波動就可能翻轉。這是落後指標、只是提醒，沒有下單。")
+
+
+def check_near(r: dict[str, Any], path: Path = STATE_PATH, flipped: bool = False) -> bool:
+    """離翻轉價 NEAR_PCT 內通知一次；拉開到 NEAR_REARM_PCT 外才重新武裝。翻轉當天不另外發（翻轉通知已經帶了新的翻轉價），
+    但記成「已在附近」，免得翻轉後緊接著又發一則。一天只看一次（比上次處理的日期舊或同日不動）。回傳有沒有通知。"""
+    px = r.get("flip_price")
+    if not px or r.get("flip_pct") is None:
+        return False
+    st = _load_state(path)
+    if str(r["date"]) <= str(st.get("near_date", "")):
+        return False
+    gap = abs(float(r["flip_pct"]))
+    was_near = bool(st.get("near", False))
+    notified = False
+    if gap <= NEAR_PCT:
+        if not was_near and not flipped:
+            title, body = near_message(r)
+            notify(title, body, key=f"trend_near:tx:{r['date']}", cooldown=86400.0, priority="default")
+            notified = True
+        near = True
+    elif gap > NEAR_REARM_PCT:
+        near = False
+    else:
+        near = was_near
+    _save_state(path, {**st, "near": near, "near_date": r["date"]})
+    return notified
 
 
 def stamp(directory: Path = TX_DIR) -> Optional[tuple[str, float]]:
@@ -160,7 +228,8 @@ class TrendWatch:
         try:
             r = self.result()
             if r and is_live():
-                check_flip(r, self.state_path)
+                flipped = check_flip(r, self.state_path)
+                check_near(r, self.state_path, flipped=flipped)
         except Exception:  # noqa: BLE001
             logger.exception("中長期趨勢檢查失敗（已忽略）")
 

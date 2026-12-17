@@ -60,5 +60,35 @@ const chips = { available: true, foreign: { date: "2026-12-16", since: "2023-10-
 const h4 = renderToStaticMarkup(React.createElement(TrendView, { t: full, now: at("2026-12-16T18:00:00"), chips }));
 for (const x of ["−99,388", "+200", "−23,748", "4,181", "−17.8%", "−28.2%", "同期加權指數", "−20.7%", "第 2% 百分位", "第 3%／4% 百分位"]) check("籌碼有 " + x, h4.includes(x), h4);
 check("讀不到籌碼就整塊不顯示", !renderToStaticMarkup(React.createElement(TrendView, { t: full, now: at("2026-12-16T18:00:00"), chips: { available: false } })).includes("中長期籌碼") && !h2.includes("中長期籌碼"));
+
+// 順勢改買選擇權（只顯示）
+const ser = (d, kind = "monthly") => ({ category: "TXO", delivery_month: "x", delivery_date: "2027-01-20", kind, kind_text: "", days: d, label: "", n: 1 });
+const list = [ser(5), ser(34), ser(62), ser(90), ser(181), ser(273), ser(60, "weekly_fri")];
+check("N 個月挑最接近的月選", L.pickMonthly(list, 3).days === 90 && L.pickMonthly(list, 2).days === 62 && L.pickMonthly(list, 6).days === 181);
+check("週選與剩不到兩週的月選不挑", L.pickMonthly([ser(5), ser(60, "weekly_fri")], 3) === null && L.pickMonthly([], 3) === null);
+const ro = L.optionRisk(82500, 41400, 1);
+check("權利金占權益與可買口數", ro.lossTwd === 82500 && near(ro.equityPct, 82500 / 41400) && ro.lots === 0, ro);
+check("買得起就給口數", L.optionRisk(300, 100000, 1).lots === 3 && L.optionRisk(300, 100000, 2).lots === 6);
+check("權益取不到不給口數", L.optionRisk(82500, null, 1).lots === null && L.optionRisk(82500, 0, 1).equityPct === null);
+check("權利金壞值不算", L.optionRisk(0, 41400, 1) === null && L.optionRisk(NaN, 41400, 1) === null && L.optionRisk(-5, 41400, 1) === null);
+check("空頭買賣權、多頭買買權", h2.includes("偏空就買進賣權（put）") && h2.includes("試算買 1 口賣權") && h2.includes("不下單")
+  && renderToStaticMarkup(React.createElement(TrendView, { t: { ...full, side: 1 }, now: at("2026-12-16T18:00:00") })).includes("偏多就買進買權（call）"));
+check("不是優勢的警告看得到（不收在說明裡）", h2.includes("不是優勢") && h2.includes("發現 30"));
+const { OptionResult } = transpile(path.join(FRONT, "components", "TrendCard.tsx"), path.join(TMP, "card2.js"));
+const calc = { expiry: "2027-03-17T13:30", days: 89.97, max_loss: { pts: 1650, twd: 82500 }, breakeven: [{ level: 34150, dist_pts: -4637.4, dist_pct: -0.11956, dist_em: -0.67 }],
+  greeks: { theta_day_twd: -1234.4 }, warnings: ["w1", "w2", "w3"],
+  legs: [{ right: "P", strike: 35800, qty: 1, bid: 1570, ask: 1650, mid: 1610, entry: 1650, iv: 0.39, delta: -0.3033, spread: 80, spread_pct: 0.0497 }] };
+const ho = renderToStaticMarkup(React.createElement(OptionResult, { r: calc, right: "P", riskPct: 1, equity: 41400 }));
+for (const x of ["03/17 到期", "剩 90 天", "賣權", "35,800", "1650", "Δ 0.30", "82,500", "占權益 <span class=\"font-mono\">199%", "0 口", "34,150", "−12.0%", "1,234", "5%", "w1", "w2"]) check("選擇權結果有 " + x, ho.includes(x), ho);
+check("警告最多兩則", !ho.includes("w3"));
+check("權益取不到：不給口數", renderToStaticMarkup(React.createElement(OptionResult, { r: calc, right: "P", riskPct: 1, equity: null })).includes("權益取不到，不給口數"));
+check("沒有腳不壞", renderToStaticMarkup(React.createElement(OptionResult, { r: { ...calc, legs: [] }, right: "P", riskPct: 1, equity: 1 })) === "");
+
+// 走勢圖（只顯示）
+check("折線資料略過缺值", JSON.stringify(L.toLine(["a", "b", "c"], [null, 5, 7])) === JSON.stringify([{ time: "b", value: 5 }, { time: "c", value: 7 }]) && L.toLine(["a"], [NaN]).length === 0);
+check("翻轉價橫線每天一點", JSON.stringify(L.flatLine(["a", "b"], 9)) === JSON.stringify([{ time: "a", value: 9 }, { time: "b", value: 9 }]));
+const hc = renderToStaticMarkup(React.createElement(TrendView, { t: { ...full, chart: { dates: ["2026-12-15", "2026-12-16"], close: [1, 2], ma200: [null, 2], ma60: [1, 2] } }, now: at("2026-12-16T18:00:00") }));
+check("有走勢資料才畫圖與圖例", hc.includes("翻轉價（虛線）") && hc.includes("200 日線") && !h2.includes("翻轉價（虛線）"), hc);
+check("走勢圖不影響只顯示（沒有按鈕送單）", !hc.includes("下單") || hc.includes("不下單"));
 console.log(`${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

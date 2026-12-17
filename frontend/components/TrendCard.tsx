@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
-import { ORDER, RETURN_LABEL, maLevel, maxStopPts, pct, rankPct, sideColor, sideText, signed, staleDays, stopRisk, type TrendChips, type TrendData } from "@/lib/trend";
+import { useEffect, useRef, useState } from "react";
+import { api, apiErrorDetail } from "@/lib/api";
+import type { OptCalc } from "@/lib/options";
+import { OPT_DELTAS, OPT_MONTHS, ORDER, flatLine, toLine, RETURN_LABEL, maLevel, maxStopPts, optionRisk, pickMonthly, pct, rankPct, sideColor, sideText, signed, staleDays, stopRisk, type TrendChartData, type TrendChips, type TrendData } from "@/lib/trend";
 
 // 〈中長期趨勢〉：台指日線的四個指標，前三個三取二決定偏多／偏空。只顯示、不影響下單。後端 core/trend_watch.py。
 const num = (x: number) => Math.round(x).toLocaleString("zh-TW");
@@ -64,6 +65,114 @@ function StopTable({ t, equity }: { t: TrendData; equity: number | null }) {
       <div className="text-xs text-[#ffc107]">
         {maxPts == null ? "權益取不到，只列金額。" : `單筆 ${riskPct}% 風險：1 口微台的停損最多放 ${num(maxPts)} 點。`}
         跳空與夜盤波動可能賠得更多；抱過結算要換月。
+      </div>
+    </div>
+  );
+}
+
+export function OptionResult({ r, right, riskPct, equity }: { r: OptCalc; right: "C" | "P"; riskPct: number; equity: number | null }) {
+  const leg = r.legs[0], risk = optionRisk(r.max_loss.twd, equity, riskPct), be = r.breakeven[0];
+  if (!leg) return null;
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="text-[#e0e0f0]">
+        {r.expiry?.slice(5, 10).replace("-", "/")} 到期（剩 {r.days.toFixed(0)} 天）{right === "P" ? "賣權" : "買權"} 履約 <span className="font-mono">{num(leg.strike)}</span>
+        ，權利金 <span className="font-mono">{leg.entry}</span> 點（Δ {leg.delta == null ? "—" : Math.abs(leg.delta).toFixed(2)}）
+      </div>
+      <div className="text-[#e0e0f0]">
+        1 口最大虧損 <span className="font-mono">{num(r.max_loss.twd)}</span> 元
+        {risk?.equityPct != null && <>，占權益 <span className="font-mono">{Math.round(risk.equityPct * 100)}%</span></>}
+        {risk?.lots != null && <>；單筆 {riskPct}% 風險內可買 <span className="font-mono" style={{ color: risk.lots === 0 ? "#ffc107" : undefined }}>{risk.lots} 口</span></>}
+        {risk && risk.lots == null && "（權益取不到，不給口數）"}
+      </div>
+      {be && be.level != null && <div className="text-[#7070a0]">損益兩平 <span className="font-mono">{num(be.level)}</span>（離期貨現價 {pct(be.dist_pct)}）；每天時間價值約 {num(Math.abs(r.greeks.theta_day_twd))} 元</div>}
+      {leg.spread_pct != null && <div className="text-[#7070a0]">買賣價差占中價 {(leg.spread_pct * 100).toFixed(0)}%（進出一趟的成本）</div>}
+      {r.warnings.slice(0, 2).map((w) => <div key={w} className="text-[#ffc107]">{w}</div>)}
+    </div>
+  );
+}
+
+// 順勢那一邊改買選擇權：最大虧損＝權利金。只在按下去時查一次選擇權鏈（後端 5 秒快取），不輪詢；不下單。
+export function OptionIdea({ t, equity }: { t: TrendData; equity: number | null }) {
+  const [months, setMonths] = useState<number>(3);
+  const [delta, setDelta] = useState<number>(0.3);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [res, setRes] = useState<{ r: OptCalc; right: "C" | "P"; riskPct: number } | null>(null);
+  const right = t.side < 0 ? "P" : "C";
+  const word = right === "P" ? "賣權（put）" : "買權（call）";
+  const run = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const list = await api.options.series();
+      const s = pickMonthly(list, months);
+      if (!s) { setRes(null); setErr(`找不到剩 14 天以上的月選`); return; }
+      const r = await api.options.calc({ kind: right === "P" ? "put" : "call", category: s.category, delivery_month: s.delivery_month,
+        select: "delta", delta, k: 0.5, lots: 1, hold_hours: 0 });
+      setRes({ r, right, riskPct: t.risk_pct ?? 1 });
+    } catch (e) { setRes(null); setErr(apiErrorDetail(e)); } finally { setBusy(false); }
+  };
+  const sel = "bg-[#0a0a14] border border-[#1e1e3a] rounded px-1 py-0.5 text-xs";
+  return (
+    <div className="border-t border-[#1e1e3a] pt-3 space-y-2">
+      <div className="text-xs text-[#e0e0f0]">順勢改買選擇權：偏{t.side < 0 ? "空就買進賣權（put）" : "多就買進買權（call）"}，最大虧損就是權利金</div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <select aria-label="到期月數" value={months} onChange={(e) => setMonths(Number(e.target.value))} className={sel}>
+          {OPT_MONTHS.map((m) => <option key={m} value={m}>約 {m} 個月</option>)}
+        </select>
+        <select aria-label="履約價位置" value={delta} onChange={(e) => setDelta(Number(e.target.value))} className={sel}>
+          {OPT_DELTAS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <button type="button" onClick={run} disabled={busy}
+          className="text-xs px-2 py-1 rounded border border-[#1e1e3a] text-[#e0e0f0] hover:border-[#7070a0] disabled:opacity-50">
+          {busy ? "查詢中…" : `試算買 1 口${word}（不下單）`}
+        </button>
+      </div>
+      {err && <div className="text-xs text-[#ff1744]">{err}</div>}
+      {res && <OptionResult r={res.r} right={res.right} riskPct={res.riskPct} equity={equity} />}
+      <div className="text-xs text-[#ffc107]">不是優勢：時間價值每天流失，離線檢驗買方選擇權平均略虧（發現 30）；這只是「虧損有上限」的另一種放法。</div>
+    </div>
+  );
+}
+
+const C_CLOSE = "#e0e0f0", C_MA200 = "#ffc107", C_MA60 = "#ba68c8", C_FLIP = "#ff7043";
+
+// 日線走勢：收盤、200 日線、季線，加翻轉價橫線。只顯示（資料來自 /api/market/trend 的 chart 欄位）。
+export function TrendChart({ chart, flip }: { chart: TrendChartData; flip?: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let disposed = false, remove = () => {};
+    (async () => {
+      const lc = await import("lightweight-charts");
+      if (disposed || !box.current) return;
+      const c = lc.createChart(box.current, {
+        autoSize: true, height: 220,
+        layout: { background: { type: lc.ColorType.Solid, color: "#0a0a14" }, textColor: "#7070a0", fontSize: 11 },
+        grid: { vertLines: { color: "rgba(100, 100, 230, 0.14)" }, horzLines: { color: "rgba(100, 100, 230, 0.14)" } },
+        rightPriceScale: { borderColor: "#1e1e3a" }, timeScale: { borderColor: "#1e1e3a" },
+        handleScroll: false, handleScale: false,
+      });
+      const line = (color: string, width: 1 | 2, data: ReturnType<typeof toLine>, dashed = false) => {
+        const s = c.addSeries(lc.LineSeries, { color, lineWidth: width, lineStyle: dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: false,
+          crosshairMarkerVisible: false, priceFormat: { type: "price", precision: 0, minMove: 1 } });
+        s.setData(data);
+      };
+      line(C_MA60, 1, toLine(chart.dates, chart.ma60));
+      line(C_MA200, 1, toLine(chart.dates, chart.ma200));
+      if (flip != null && Number.isFinite(flip)) line(C_FLIP, 2, flatLine(chart.dates, flip), true);
+      line(C_CLOSE, 2, toLine(chart.dates, chart.close));
+      c.timeScale().fitContent();
+      remove = () => { try { c.remove(); } catch { /* 已移除 */ } };
+    })();
+    return () => { disposed = true; remove(); };
+  }, [chart, flip]);
+  const dot = (color: string, text: string) => <span className="whitespace-nowrap"><span style={{ color }}>━</span> {text}</span>;
+  return (
+    <div className="space-y-1">
+      <div ref={box} style={{ height: 220 }} className="w-full rounded-lg overflow-hidden" />
+      <div className="flex gap-3 flex-wrap text-[10px] text-[#7070a0]">
+        {dot(C_CLOSE, "日盤收盤")}{dot(C_MA200, "200 日線")}{dot(C_MA60, "季線")}{flip != null && dot(C_FLIP, "翻轉價（虛線）")}
+        <span className="help">換月已串接，過去的價位是調整後的，不是當時的成交價。</span>
       </div>
     </div>
   );
@@ -152,7 +261,9 @@ export function TrendView({ t, now, equity = null, chips = null }: { t: TrendDat
         ))}
       </div>
 
+      {t.chart && t.chart.dates.length > 1 && <TrendChart chart={t.chart} flip={t.flip_price} />}
       <StopTable t={t} equity={equity} />
+      {t.close != null && <OptionIdea t={t} equity={equity} />}
       {chips && <ChipsView c={chips} />}
     </div>
   );

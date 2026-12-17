@@ -433,6 +433,7 @@ export const api = {
   },
   // 選擇權買方試算（唯讀、不下單）；即時模式向券商一次查整個到期月的鏈，所以只在按下按鈕時呼叫，不要輪詢
   options: {
+    series: () => req<OptionSeries[]>("/order/option/series"),            // 唯讀：趨勢卡用（不經過 api.order，靜態檢查才擋得住下單）
     calc: (body: CalcBody) => req<OptCalc>("/options/calc", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),
     close: (body: CloseBody) => req<OptClose>("/options/close", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),
     compare: (body: CompareBody) => req<OptCompare>("/options/compare", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),

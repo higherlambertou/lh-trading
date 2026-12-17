@@ -51,6 +51,7 @@ from core import task_watch
 from core.intraday_context import intraday_context
 from core.signal_shadow import shadow_loop
 from core.trend_watch import trend_loop
+from core import outage_notice
 from core import entry_log
 from core.live_state import live_state
 from api.routes_intel import router as intel_router
@@ -136,6 +137,7 @@ async def lifespan(app: FastAPI):
     rollover_task = loop.create_task(rollover.rollover_loop(lambda: broker.resolved_codes))   # 近月合約結算後要求 watchdog 重啟換月（ROLLOVER_RESTART=false 關閉）
     session_task = loop.create_task(session_watch_loop(lambda: bool(broker._known_subs), TradingDays(TwCalendar().check)))   # 券商連線假死偵測（/api/health 回報 stale → watchdog 重啟；SESSION_WATCH=false 關閉）
     relogin_task = loop.create_task(relogin.relogin_loop(lambda: session_watch.connected_at, _relogin_busy))   # 每天空手的空檔換證重啟（登入 token 只有 24 小時；RELOGIN_RESTART=false 關閉，發現 80）
+    outage_task = loop.create_task(outage_notice.heartbeat_loop())        # 心跳＋啟動時說「停了 N 分鐘」（不是正常關閉、停超過 10 分鐘才通知；只通知；OUTAGE_NOTICE=false 關閉，發現 86）
     taifex_task = loop.create_task(taifex_update_loop())                  # 期交所日資料自動更新（獨立子行程；只有正式盤跑；TAIFEX_UPDATE=false 關閉）
     gapfill_task = loop.create_task(gapfill_loop(market_state.store, broker.kbars, lambda: broker.is_connected))   # 走勢圖缺口回補（盤前／盤後各一次；只有正式盤；GAPFILL=false 關閉）
 
@@ -150,7 +152,7 @@ async def lifespan(app: FastAPI):
     for _name, _t in (("開機訂閱", startup_task), ("保證金與流量", cache_task), ("部位刷新", positions_task), ("委託清單", trades_task),
                       ("市場狀態", market_task), ("選擇權價差取樣", spread_task), ("盤前跨市場紀錄", premarket_task), ("當沖收盤提醒", reminder_task),
                       ("美國事件提醒", cpi_task), ("重啟後的持倉保護", protect_task), ("波動放大提醒", vol_task), ("盤前摘要", brief_task),
-                      ("週報", weekly_task), ("影子訊號", shadow_task), ("中長期趨勢", trend_task), ("換月", rollover_task), ("換證", relogin_task), ("連線假死偵測", session_task),
+                      ("週報", weekly_task), ("影子訊號", shadow_task), ("中長期趨勢", trend_task), ("換月", rollover_task), ("換證", relogin_task), ("連線假死偵測", session_task), ("恢復通知心跳", outage_task),
                       ("期交所資料更新", taifex_task), ("走勢圖回補", gapfill_task), ("傍晚摘要", evening_task), ("預測紀錄", forecast_task),
                       ("手動停損監控", manual_monitor._task)):
         task_watch.register(_name, _t)                                    # 背景工作意外停止就推播、系統健康面板顯示（發現 69）
@@ -179,6 +181,8 @@ async def lifespan(app: FastAPI):
     evening_task.cancel()
     shadow_task.cancel()
     trend_task.cancel()
+    outage_task.cancel()
+    outage_notice.mark_clean()              # 正常關閉：下次啟動不要當成當機
     tick_recorder.stop()
     flow_recorder.stop()
     backtest_manager.shutdown()          # 回測子行程不能變成孤兒繼續吃 CPU

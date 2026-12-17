@@ -153,3 +153,85 @@ def test_flip_text():
     assert tw.flip_text({"side": -1, "flip_price": 40000.4, "flip_pct": 0.0861}) == "日盤收盤站上 40,000（+8.6%）才翻多"
     assert tw.flip_text({"side": 1, "flip_price": 35000, "flip_pct": -0.05}) == "日盤收盤跌破 35,000（-5.0%）才翻空"
     assert tw.flip_text({"side": 1}) == ""
+
+
+# ── 接近翻轉價提醒＋走勢圖資料（發現 86）──
+def near_r(date_, pct, side=-1, price=40000.0, close=38000.0):
+    return {"date": date_, "side": side, "flip_pct": pct, "flip_price": price, "close": close}
+
+
+def test_near_notifies_once_then_rearms_after_moving_away(tmp_path, sent):
+    p = tmp_path / "s.json"
+    assert not tw.check_near(near_r("2027-01-04", 0.29), p) and sent == []             # 離很遠：不通知
+    assert tw.check_near(near_r("2027-01-05", 0.049), p) and len(sent) == 1             # 進到 5% 內：通知一次
+    title, body, kw = sent[0]
+    assert "差 4.9%" in title and "站上 40,000" in body and "沒有下單" in body and kw["key"] == "trend_near:tx:2027-01-05"
+    assert not tw.check_near(near_r("2027-01-06", 0.03), p) and len(sent) == 1          # 還在附近：不再通知
+    assert not tw.check_near(near_r("2027-01-07", 0.06), p) and len(sent) == 1          # 5～7% 之間不重新武裝
+    assert not tw.check_near(near_r("2027-01-08", 0.04), p) and len(sent) == 1          # 因此再靠近也不通知
+    assert not tw.check_near(near_r("2027-01-11", 0.08), p) and len(sent) == 1          # 拉開到 7% 外：重新武裝
+    assert tw.check_near(near_r("2027-01-12", 0.02), p) and len(sent) == 2
+
+
+def test_near_same_or_older_day_is_ignored_and_works_for_both_sides(tmp_path, sent):
+    p = tmp_path / "s.json"
+    assert tw.check_near(near_r("2027-01-05", -0.03, side=1, price=36000), p) and "跌破 36,000" in sent[0][1]
+    assert not tw.check_near(near_r("2027-01-05", 0.5), p)                             # 同一天不重複處理
+    assert not tw.check_near(near_r("2027-01-04", 0.5), p)                             # 比較舊的資料不動
+    assert json.loads(p.read_text())["near"] is True
+
+
+def test_near_on_flip_day_stays_quiet_but_arms(tmp_path, sent):
+    p = tmp_path / "s.json"
+    assert not tw.check_near(near_r("2027-01-05", -0.01), p, flipped=True) and sent == []    # 翻轉通知已經帶了翻轉價
+    assert not tw.check_near(near_r("2027-01-06", -0.01), p) and sent == []                  # 且記成已在附近，不會緊接著再發
+
+
+def test_near_without_flip_price_does_nothing_and_flip_state_keeps_near(tmp_path, sent):
+    p = tmp_path / "s.json"
+    assert not tw.check_near({"date": "2027-01-05", "side": 1, "flip_pct": 0.01}, p) and not p.exists()
+    tw.check_near(near_r("2027-01-05", 0.01), p)
+    tw.check_flip(tw.analyze(days(300), up()), p)                                       # check_flip 寫檔不能把 near 洗掉
+    st = json.loads(p.read_text())
+    assert st["near"] is True and st["near_date"] == "2027-01-05" and st["side"] == 1
+
+
+def test_near_message_has_no_account_or_equity():
+    title, body = tw.near_message(near_r("2027-01-05", 0.03))
+    for bad in ("權益", "帳戶", "帳號", "保證金", "口數"):
+        assert bad not in title + body
+
+
+def test_chart_series_matches_ma_and_flip_scale(tmp_path):
+    c = up(300)
+    ch = tw.chart_series(days(300), c, scale=2.0, days=260)
+    assert len(ch["dates"]) == len(ch["close"]) == len(ch["ma200"]) == len(ch["ma60"]) == 260
+    assert ch["close"][-1] == pytest.approx(c[-1] * 2, abs=0.1)
+    assert ch["ma200"][-1] == pytest.approx(c[-200:].mean() * 2, abs=0.1)
+    assert ch["ma60"][-1] == pytest.approx(c[-60:].mean() * 2, abs=0.1)
+    short = tw.chart_series(days(120), up(120), days=260)                                # 資料不足 200 日：200 日線是 None、不是 NaN／0
+    assert len(short["close"]) == 120 and short["ma200"][-1] is None and short["ma60"][-1] is not None
+    assert json.dumps(short)                                                              # 能轉 JSON（NaN 會讓前端壞掉）
+
+
+def test_compute_includes_chart_in_actual_points(tmp_path):
+    d = tmp_path / "tx"
+    write_tx(d, days(260), up(260) * 100)
+    r = tw.compute(d)
+    assert r["chart"]["close"][-1] == pytest.approx(r["close"], abs=0.1) and r["chart"]["dates"][-1] == r["date"]
+    assert len(r["chart"]["close"]) == 260 and json.dumps(r)
+
+
+def test_tick_passes_flip_result_to_near_check(tmp_path, monkeypatch):
+    """翻轉當天 tick 要把「剛翻轉」告訴 check_near（不然翻轉通知之後緊接著又發一則接近通知）。"""
+    w = tw.TrendWatch(tmp_path, tmp_path / "s.json")
+    r = near_r("2027-01-05", 0.01)
+    monkeypatch.setattr(w, "result", lambda: r)
+    monkeypatch.setenv("SIMULATION", "false")
+    calls = []
+    monkeypatch.setattr(tw, "check_flip", lambda *a, **k: True)
+    monkeypatch.setattr(tw, "check_near", lambda *a, **k: calls.append(k.get("flipped")))
+    w.tick()
+    monkeypatch.setattr(tw, "check_flip", lambda *a, **k: False)
+    w.tick()
+    assert calls == [True, False]
