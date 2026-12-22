@@ -68,5 +68,5 @@ def test_runs_only_once(tmp_path, monkeypatch):
 
 def test_offline_only():
     for f in [*ROOT.glob("strategies/*.py"), *ROOT.glob("core/*.py"), *ROOT.glob("api/*.py"), ROOT / "main.py"]:
-        if f.name != "trend_combo_study.py":
+        if f.name not in ("trend_combo_study.py", "limit_cycle_study.py"):                # 後者是另一個離線研究，借用同一份三取二訊號
             assert "trend_combo_study" not in f.read_text(encoding="utf-8"), f

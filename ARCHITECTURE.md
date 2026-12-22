@@ -340,6 +340,7 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
   - **中長期籌碼** `core/intel_reader.trend_chips`（`GET /api/intel/trend-chips`，10 分鐘快取）：外資淨部位＝大台＋小台/4＋微台/20（微台有資料後缺任一種的日子整天略過）；融資餘額 20／60 日變化並列加權指數。
   - **走勢圖與接近提醒**（發現 86）：`chart_series` 約 260 天（收盤、200 日線、季線，已換成實際點數）；`check_near` 5% 內通知、7% 外重新武裝、翻轉當天不另發；`near` 欄位與 `check_flip` 共用狀態檔（`_load_state`／`_save_state` 保留彼此的欄位）。**順勢改買選擇權**純前端（`OptionIdea`），走 `api.options.series／calc`、不經 `api.order`。
   - **檢驗**：`core/trend_combo_study.py`（發現 85，台指）、`lh-crypto` 研究 #3（加密），都只跑一次，結果檔在就拒絕重跑。
+  - **價外限價進場＋停利 vs 市價進場**（發現 87，`core/limit_cycle_study.py`、`data/limit_cycle_result.json`，離線、策略／風控／下單不得引用）：TX 日線 OHLC＋三取二方向，每天掛價外限價（−d×σ）、成交後停利／停損（±σ）、翻向隔天開盤出，對照同樣停利停損的市價進場；日線看不出盤中先後所以成交與出場假設都偏保守（見 update.md）；**4 個檢定都沒有差異**（差 −3.5～−0.1 %/年、偵測力約 ±5～6）；描述上兩種做法都輸給「偏多期間直接持有」（+11.1%/年）。**合成價格的盤中步數要夠細**（20 步會讓限價單穿越時「跳過去」而系統性吃虧約 3%/年，是合成資料的假象）。
 - **參考進場訊號**（`core/ref_rules.py` 規則、`ref_history.py` 歷史成績、`ref_signals.py` 引擎、`GET /api/signals/reference`）：開盤區間突破／VWAP 回歸／均線交叉，歷史上和隨機方向沒有差別。**`main.py` 沒有啟動引擎**；要啟用是 `loop.create_task(ref_signal_loop(market_state.store))` 並登記 `task_watch`，走勢圖標記還沒做。
 
 ---
