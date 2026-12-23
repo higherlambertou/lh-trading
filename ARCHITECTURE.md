@@ -334,6 +334,7 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
 ### 中長期趨勢與參考進場訊號（發現 83、84）
 - **趨勢 × 時段**（發現 89，`core/trend_session_study.py`、`data/trend_session_result.json`，離線、只跑一次）：先看三取二、再順勢做日盤，兩邊扣成本都是賠的（H1 −6.3 點 t −1.1、H2 −4.7 點）；過夜的順風在偏多時較大但沒過（+19.8 點 t 1.2）。描述：「偏多才留倉過夜」夏普 0.99、最大回落 −7,783 點（每晚留倉 0.80／−26,474），改善主要來自避開 2008；最差一晚 −3,527 點，1 口要約 35 萬權益。執行：13:40～13:45 進、隔天 08:45～09:00 出。趨勢日期用 s1＝前一日收盤（日盤）、s2＝前兩日收盤（過夜，收盤前就要決定）。
 - **夜盤順風單**（發現 90，`core/night_carry.py`、`GET /api/market/night-carry`、`NightCarryCard.tsx`）：發現 89 的 S3 做成只記錄、不下單的前向紀錄。每個交易日 13:35 用「當天以前最後一個收盤日」的三取二決定今晚留不留倉（`trend_asof` 自己切日期，不用 trend_watch 的快取，避免晚建立時偷看當天收盤）；進場價＝`flow_1m` 13:30～13:45 最後一分鐘收盤（收盤後等 5 分鐘，最後一分鐘靠 `flush_stale` 補送）、出場價＝下一個日盤 08:45 那一分鐘的開盤（第一根日盤不是 08:45 就記缺價）；每晚都記價、決定只是標記；結算日不記。表 `carry_nights` 放在 `data/signals.db`（跟影子訊號一起備份）。只有正式盤寫入；留倉日 13:35 推播（`NIGHT_CARRY_NOTIFY=false` 關）；`NIGHT_CARRY=false` 全關。策略／風控／下單不得引用（`tests/test_night_carry.py`）。
+- **高低點一覽**（發現 91，`core/key_levels.py`、`GET /api/market/levels`、`KeyLevelsTable.tsx`）：走勢圖下面的表格，目前時段／開盤 30 分鐘／前日／前夜／本週／上週／本月／上月／近 20、60、250 個交易日的高低，勾選的畫成圖上的長虛線（`lib/levels.ts` 的 `keyLevelLines`，同價合併）。已收完的交易日用期交所 TX 日行情（量最大的月份；**期交所把夜盤記在它之後的交易日，這裡改用夜盤開始那天分週分月**，近 N 日照交易日），其餘用微台 `flow_1m`＋進行中那一分鐘；期交所部分依最新檔 mtime 快取。只顯示；前日高低沒有方向預測力（發現 27 ②）；策略／風控／下單不得引用（`tests/test_key_levels.py`）。
 
 - **後端恢復通知**（`core/outage_notice.py`，發現 86）：`data/heartbeat_<live|sim>.json`（時間戳＋`clean`）；啟動時 `check_recovery`、迴圈內 `GAP_NOTIFY_SEC`（10 分鐘）偵測睡眠／凍結；正常關閉 `mark_clean()`（main.py lifespan）。
 

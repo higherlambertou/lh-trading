@@ -11,6 +11,8 @@ import {
 import type { Position, Watch } from "@/lib/api";
 import { BAND_KEYS, KINDS, bandLines, bandText, edge, fmt as fmtP, hasClose, pickBand, type BandKey, type Kind, type RangeData } from "@/lib/range";
 import { ProfilePrimitive } from "@/lib/profilePrimitive";
+import { STORE_KEY as LEVELS_KEY, keyLevelLines, parsePrefs as parseLevelPrefs, toggleSel, type LevelsData } from "@/lib/levels";
+import KeyLevelsTable from "./KeyLevelsTable";
 import { HELP_TEXT as PROFILE_HELP, PAD_FRAC, PANE_BG, POLL_MS as PROFILE_POLL_MS, SELL_COLOR, BUY_COLOR, captionShort, captionText, type ProfileData } from "@/lib/volumeProfile";
 
 const STORE_KEY = "lh_chart_prefs";
@@ -35,6 +37,7 @@ const TOGGLE_LABEL: { key: keyof Toggles; label: string; color: string }[] = [
   { key: "profile", label: "價量分布", color: "#ffd400" },
 ];
 
+const LEVELS_POLL_MS = 60000;                                       // 高低點一覽（發現 91）：日行情一天一次、進行中時段的高低一分鐘變一次就夠
 const BAND_POLL_MS = 10000;                                          // 範圍帶只讀本機資料庫與記憶體
 // 50%／80%／95%：離現價越遠、線越稀疏越淡（lightweight-charts 的 LineStyle：1 點線、2 虛線、3 長虛線）
 const BAND_STYLE: Record<number, { color: string; style: number }> = {
@@ -84,6 +87,9 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
   const [rangeErr, setRangeErr] = useState<string | null>(null);
   const [profile, setProfile] = useState<ProfileData | null>(null);        // 價量分布（發現 77）
   const [profileErr, setProfileErr] = useState<string | null>(null);
+  const [levels, setLevels] = useState<LevelsData | null>(null);          // 高低點一覽（發現 91）
+  const [levelsErr, setLevelsErr] = useState<string | null>(null);
+  const [lvPrefs, setLvPrefs] = useState(parseLevelPrefs(null));
   const lastT = useRef<number>(0);
   const fillsAt = useRef(0);                                         // 最近一次回補的時間（發現 66）
 
@@ -95,8 +101,28 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
       setToggles(p.toggles);
       setBandKey(p.bandKey);
       setBandKind(p.bandKind);
+      setLvPrefs(parseLevelPrefs(localStorage.getItem(LEVELS_KEY)));
     } catch { /* 沒有 localStorage：用預設 */ }
   }, []);
+
+  const saveLv = (p: { open: boolean; sel: string[] }) => {
+    setLvPrefs(p);
+    try { localStorage.setItem(LEVELS_KEY, JSON.stringify(p)); } catch { /* 忽略 */ }
+  };
+
+  // 高低點一覽：只在表格打開或有勾選畫線時抓
+  const wantLevels = lvPrefs.open || lvPrefs.sel.length > 0;
+  useEffect(() => {
+    if (!active || !wantLevels) return;
+    let stop = false;
+    const load = async () => {
+      try { const d = await api.market.levels(); if (!stop) { setLevels(d); setLevelsErr(null); } }
+      catch (e) { if (!stop) setLevelsErr(e instanceof Error ? e.message : "高低點讀取失敗"); }
+    };
+    load();
+    const id = setInterval(load, LEVELS_POLL_MS);
+    return () => { stop = true; clearInterval(id); };
+  }, [active, wantLevels]);
 
   const save = useCallback((i: Interval, t: Toggles, bk: BandKey = bandKey, kd: Kind = bandKind) => {
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ interval: i, toggles: t, bandKey: bk, bandKind: kd })); } catch { /* 忽略 */ }
@@ -277,7 +303,8 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
         add(l.price, l.title, st.color, true, st.style);
       }
     }
-  }, [ready, bars, toggles.levels, toggles.position, toggles.band, positions, watches, range, bandKey, bandKind]);
+    for (const l of keyLevelLines(levels, lvPrefs.sel)) add(l.price, l.title, l.color, true, 3);   // 高低點一覽勾選的列（長虛線）
+  }, [ready, bars, toggles.levels, toggles.position, toggles.band, positions, watches, range, bandKey, bandKind, levels, lvPrefs.sel]);
 
   const setI = (i: Interval) => { setIntervalMin(i); save(i, toggles); };
   const setBK = (k: BandKey) => { setBandKey(k); save(interval, toggles, k, bandKind); };
@@ -383,6 +410,8 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
         {err && <span className="text-[#ffc107]">⚠ {err}</span>}
         {updatedAt && !err && <span>更新 {new Date(updatedAt).toLocaleTimeString("zh-TW", { hour12: false })}</span>}
       </div>
+      <KeyLevelsTable d={levels} err={levelsErr} sel={lvPrefs.sel} open={lvPrefs.open}
+        onToggle={(k) => saveLv({ ...lvPrefs, sel: toggleSel(lvPrefs.sel, k) })} onOpen={() => saveLv({ ...lvPrefs, open: !lvPrefs.open })} />
     </div>
   );
 }

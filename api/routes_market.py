@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -9,9 +9,10 @@ from pydantic import BaseModel, Field
 
 from api.routes_position import _cache as position_cache
 from api.routes_strategy import strategy_engine
-from core import forecast_log, night_carry, precheck, range_suggest, stop_suggest, trend_watch, volume_profile
+from core import forecast_log, key_levels, night_carry, precheck, range_suggest, reminders, stop_suggest, trend_watch, volume_profile
 from core.broker import broker
 from core.daily_summary import TICK_SEC, market_state
+from core.daytrade import TAIPEI
 from core.flow_store import flow_recorder
 from core.live_state import FLOW_DOWN, FLOW_MARGIN, FLOW_UP
 from core.viz_replay import build_replay, validate as validate_replay
@@ -258,6 +259,21 @@ async def get_replay(
 async def night_carry_view() -> dict[str, Any]:
     """夜盤順風單（影子紀錄，發現 90）：今天的決定、最近幾晚、前向成績、歷史對照。只讀 data/signals.db，不下單。"""
     return await asyncio.to_thread(night_carry.snapshot)
+
+
+@router.get("/levels")
+async def get_levels() -> dict[str, Any]:
+    """高低點一覽（發現 91）：目前時段、開盤 30 分鐘、上一個日盤／夜盤、本週／上週、本月／上月、近 20／60／250 個交易日的高低。
+    已收完的交易日用期交所 TX 日行情，其餘用微台 flow_1m（加上進行中那一根）。只讀本機檔案與資料庫，只顯示、不碰下單。"""
+    rows = await asyncio.to_thread(market_state.store.flow_1m, key_levels.FLOW_CODE, time.time() - key_levels.FLOW_DAYS * 86400)
+    rows = list(rows)
+    try:
+        cur = flow_recorder.current_row()
+        if cur and cur.get("close") and (not rows or cur["ts"] > rows[-1]["ts"]):
+            rows.append(cur)
+    except Exception:  # noqa: BLE001
+        logger.debug("levels：取不到進行中的 K 棒（略過）", exc_info=True)
+    return await asyncio.to_thread(key_levels.snapshot, rows, datetime.now(TAIPEI), reminders.is_open_day)
 
 
 @router.get("/trend")

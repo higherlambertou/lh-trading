@@ -124,12 +124,15 @@ Module._resolveFilename = function (req, ...r) {
   if (req === "@/lib/range") return path.join(TMP, "range.js");
   if (req === "@/lib/volumeProfile") return path.join(TMP, "volumeProfile.js");
   if (req === "@/lib/profilePrimitive") return path.join(TMP, "profilePrimitive.js");
+  if (req === "@/lib/levels") return path.join(TMP, "levels.js");
   return orig.call(this, req, ...r);
 };
 transpile(path.join(FRONT, "lib", "volumeProfile.ts"), path.join(TMP, "volumeProfile.js"));
 transpile(path.join(FRONT, "lib", "profilePrimitive.ts"), path.join(TMP, "profilePrimitive.js"));
+transpile(path.join(FRONT, "lib", "levels.ts"), path.join(TMP, "levels.js"));                   // 高低點一覽（發現 91）
+const KeyLevelsTable = transpile(path.join(FRONT, "components", "KeyLevelsTable.tsx"), path.join(TMP, "KeyLevelsTable.js")).default;
 const Comp = transpile(path.join(FRONT, "components", "PriceChart.tsx"), path.join(TMP, "panel.js")).default;
-const NAMES = ["ready", "bars", "interval", "toggles", "positions", "watches", "err", "updatedAt", "legend", "bandKey", "bandKind", "range", "rangeErr", "profile", "profileErr"];
+const NAMES = ["ready", "bars", "interval", "toggles", "positions", "watches", "err", "updatedAt", "legend", "bandKey", "bandKind", "range", "rangeErr", "profile", "profileErr", "levels", "levelsErr", "lvPrefs"];
 function render(forced = {}) {
   const sets = [];
   let n = 0;
@@ -263,6 +266,22 @@ const text = (el) => (el == null || typeof el === "boolean") ? "" : typeof el ==
   ok(!C.sameBars(a, b), "同一分鐘從真實換成回補（或反過來）要重畫");
   ok(C.needsReload(0, 5) && !C.needsReload(5, 5) && !C.needsReload(5, undefined) && !C.needsReload(5, 3), "fills_at 變大才整段重抓");
   ok(typeof C.FILL_COLOR === "string" && C.FILL_COLOR.startsWith("#"), "回補的顏色");
+}
+
+// ── 高低點一覽（發現 91）：表格接在圖下面、勾選與收合記在 localStorage ──
+{
+  const { tree, sets } = render();
+  const tb = find(tree, (e) => e.type === KeyLevelsTable);
+  eq(tb.length, 1, "圖下面有一個高低點表格");
+  eq([tb[0].props.open, tb[0].props.sel], [true, ["prev_day", "prev_night"]], "預設打開、勾前日與前夜");
+  tb[0].props.onToggle("week");
+  eq(sets.find((x) => x[0] === "lvPrefs")[1].sel, ["prev_day", "prev_night", "week"], "勾選會加進去");
+  eq(JSON.parse(store.lh_chart_levels).sel, ["prev_day", "prev_night", "week"], "勾選記在 localStorage");
+  tb[0].props.onOpen();
+  ok(JSON.parse(store.lh_chart_levels).open === false, "收合也記起來");
+  const r2 = render({ 15: { last: 1, taifex_until: null, rows: [] }, 16: "x", 17: { open: false, sel: ["d20"] } });
+  const tb2 = find(r2.tree, (e) => e.type === KeyLevelsTable)[0];
+  eq([tb2.props.d.last, tb2.props.err, tb2.props.open, tb2.props.sel], [1, "x", false, ["d20"]], "表格吃到資料、錯誤與設定");
 }
 
 console.log(`${passed} PASS, ${failed} FAIL`);
