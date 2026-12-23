@@ -689,7 +689,7 @@
 
 ## 更新紀錄（新 → 舊）
 
-### 2026-12-23（續 2）— Dashboard 直覺性一輪（10 項）＋費半／台積電 ADR 備援來源（未 commit、待部署）
+### 2026-12-23（續 2）— Dashboard 直覺性一輪（10 項）＋費半／台積電 ADR 備援來源（85ef9d4；12-23 16:00 已部署：後端重啟、前端 build＋重啟）
 - **起因**：使用者說「幫我想想有什麼優化的地方，dashboard 更直覺、下單更方便、指標更容易看清楚」；看過正式畫面後提了 10 項，使用者說「照順序做」。
 - ① **費半／台積電 ADR 6 天沒資料**：Nasdaq 從 12-18 起擋本機 IP（lh-intel 的 nasdaq_us 一直連線錯誤）。lh-intel 加 Yahoo 備援收集器 `yahoo_us`（lh-intel 5440377；美股收盤後幾小時 Yahoo 的最後一根 close 是空的，改用同一天 16:00 ET 之後的 `regularMarketPrice`；還在交易的那根丟掉）；交易系統 `intel_reader.best_points` 只在備援的最新日期**比 Nasdaq 新**才改用（`FALLBACK` 表），〈資訊〉分頁與盤前快照的 intel 來源都走它。兩邊重疊的日子數字一致。Stooq 要瀏覽器 JS 驗證，不繞。
 - ② **VWAP 在 15:00 拉出一條直線**：日盤 VWAP 直接連到夜盤的新 VWAP。改成舊場次最後一點畫透明（`chart.ts` 的 `sessionBreaks`／`gapBefore`）。空白點（whitespace）斷不了線——lightweight-charts 會跳過它照樣接起來，預覽實測才發現。
