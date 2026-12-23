@@ -105,7 +105,7 @@ def test_quote_bar_keeps_a_fixed_order():
 # ── 2026-11-12：說明開關、表格可橫捲、夜盤標示、手機版的短說明 ─────────────
 
 HELP_FILES = ["PriceChart.tsx", "LiveStatePanel.tsx", "IntradayCards.tsx", "StopSuggestCard.tsx", "RangeSection.tsx", "SizeHint.tsx", "PrecheckCard.tsx",
-              "EntryLabelCard.tsx", "ScenarioCard.tsx", "MarketStatePanel.tsx", "PremarketPanel.tsx", "IntelPanel.tsx", "BacktestPanel.tsx"]
+              "EntryLabelCard.tsx", "ScenarioCard.tsx", "MarketStatePanel.tsx", "PremarketPanel.tsx", "IntelPanel.tsx", "BacktestPanel.tsx", "NightCarryCard.tsx"]
 
 
 def test_help_toggle_hides_explanations_everywhere():

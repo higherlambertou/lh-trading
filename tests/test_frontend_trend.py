@@ -28,4 +28,4 @@ def test_trend_card_is_display_only_and_on_the_market_tab():
         for bad in ("placeOrder", 'method: "POST"', 'method: "DELETE"', "api.order", "api.strategy", "fetch("):
             assert bad not in src, (f.name, bad)
     tabs = (FRONT / "components" / "DashboardTabs.tsx").read_text(encoding="utf-8")
-    assert "<TrendCard />\n                <MarketStatePanel />" in tabs
+    assert "<TrendCard />\n                <NightCarryCard />\n                <MarketStatePanel />" in tabs     # 夜盤順風單接在趨勢卡下面（發現 90）

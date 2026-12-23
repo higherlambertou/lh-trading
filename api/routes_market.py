@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from api.routes_position import _cache as position_cache
 from api.routes_strategy import strategy_engine
-from core import forecast_log, precheck, range_suggest, stop_suggest, trend_watch, volume_profile
+from core import forecast_log, night_carry, precheck, range_suggest, stop_suggest, trend_watch, volume_profile
 from core.broker import broker
 from core.daily_summary import TICK_SEC, market_state
 from core.flow_store import flow_recorder
@@ -252,6 +252,12 @@ async def get_replay(
         return rep
 
     return await asyncio.to_thread(work)                     # 檢定是 CPU 運算，別卡住 event loop
+
+
+@router.get("/night-carry")
+async def night_carry_view() -> dict[str, Any]:
+    """夜盤順風單（影子紀錄，發現 90）：今天的決定、最近幾晚、前向成績、歷史對照。只讀 data/signals.db，不下單。"""
+    return await asyncio.to_thread(night_carry.snapshot)
 
 
 @router.get("/trend")

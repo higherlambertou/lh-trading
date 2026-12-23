@@ -16,6 +16,7 @@ import PremarketPanel from "./PremarketPanel";
 import IntelPanel from "./IntelPanel";
 import PriceChart from "./PriceChart";
 import TrendCard from "./TrendCard";
+import NightCarryCard from "./NightCarryCard";
 import Folded from "./Folded";
 import SystemHealthPanel from "./SystemHealthPanel";
 import HelpToggle from "./HelpToggle";
@@ -106,6 +107,7 @@ export default function DashboardTabs() {
             {tab === "market" && (
               <div className={GRID}>
                 <TrendCard />
+                <NightCarryCard />
                 <MarketStatePanel />
                 <LiveStatePanel />
                 <PremarketPanel />

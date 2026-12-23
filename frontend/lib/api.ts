@@ -1,6 +1,7 @@
 import type { BarsResponse } from "./chart";
 import type { SystemHealth } from "./systemHealth";
 import type { TrendData } from "./trend";
+import type { NightCarryData } from "./nightCarry";
 import type { OptionSeries } from "./optionSeries";
 // 後端位址依「載入此頁面的 host」自動推導，而不是寫死／烤進 bundle：
 // 本機開 localhost:3002 → 打 localhost:8002；手機開 100.97.169.26:3002 → 打 100.97.169.26:8002。
@@ -409,6 +410,8 @@ export const api = {
     range: () => req<RangeData>("/market/range"),
     // 中長期趨勢（只顯示）：台指日線的四個指標
     trend: () => req<TrendData>("/market/trend"),
+    // 夜盤順風單（影子紀錄，只顯示）：今天的決定、最近幾晚、前向成績；只讀本機資料庫
+    nightCarry: () => req<NightCarryData>("/market/night-carry"),
     // 價量分布（只顯示）：一個時段（日盤／夜盤）逐筆成交依價格彙總的量、POC、價值區，以及前一個日盤的價位；只讀本機資料庫，後端有快取
     profile: (q: { code?: string; session?: string; pbin?: number; date?: string } = {}) =>
       req<ProfileData>(`/market/profile?${new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`),
