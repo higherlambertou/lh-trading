@@ -58,7 +58,7 @@ for (const stub of ["PrecheckCard", "SizeHint", "StopSuggestCard", "TodayHint", 
   fs.writeFileSync(path.join(TMP, stub + ".js"), `module.exports = { __esModule: true, default: function ${stub}() { return null; } };`);
   map["./" + stub] = path.join(TMP, stub + ".js");
 }
-for (const lib of ["closeOrder", "orderResult", "staleness", "optionSeries", "protection"]) map["@/lib/" + lib] = transpile(path.join(FRONT, "lib", lib + ".ts"), lib);
+for (const lib of ["closeOrder", "orderResult", "staleness", "optionSeries", "protection", "fillPrice"]) map["@/lib/" + lib] = transpile(path.join(FRONT, "lib", lib + ".ts"), lib);
 map["./OrderResult"] = path.join(TMP, "OrderResultCmp.js");      // macOS 不分大小寫：不能和 lib/orderResult 轉出同名檔
 const orig = Module._resolveFilename;
 Module._resolveFilename = function (req, ...r) { return map[req] || orig.call(this, req, ...r); };
@@ -287,6 +287,23 @@ const side = (m, s) => click(m, button(m, s));
   check("停損停利欄回來且是空的", inputByLabel(m, "停損點數").props.value === "" && inputByLabel(m, "停利點數").props.value === "");
   check("結果是追蹤中、寫明平倉", result(m).kind === "sent" && result(m).what.startsWith("平倉：賣出 2 口 TMF"), J(result(m)));
   m.unmount();
+
+  // ════ 4b. 高低點一覽點價位：只填限價（發現 91 之後的改善）════
+  {
+    const F = require(map["@/lib/fillPrice"]);
+    fresh(); m = mount(OrderPanel);
+    await click(m, buttons(m).find((b) => text(b).includes("買多")));
+    await change(m, inputByLabel(m, "口數"), 3); await change(m, inputByLabel(m, "停損點數"), "40");
+    let sc = 0; m.tree.props.ref.current = { scrollIntoView: () => { sc++; } };
+    window.dispatchEvent(new CustomEvent(F.FILL_PRICE_EVENT, { detail: F.fillRequest(37304.6, "前日低") })); m.render(); await settle(); m.render();
+    check("點價位：換成限價 ROD、填價、捲到面板", inputByLabel(m, "價格類型").props.value === "LMT" && inputByLabel(m, "委託類型").props.value === "ROD"
+      && inputByLabel(m, "限價（點）").props.value === "37305" && sc === 1, `${inputByLabel(m, "價格類型").props.value} ${sc}`);
+    check("點價位：方向、口數、停損不動，也沒送單", label(m).includes("買") && inputByLabel(m, "口數").props.value === 3 && inputByLabel(m, "停損點數").props.value === "40" && places().length === 0, label(m));
+    check("點價位：標出帶入的是哪個價位", text(m.tree).includes("帶入自高低點一覽：前日低 37,305"), text(m.tree));
+    await change(m, inputByLabel(m, "限價（點）"), "37310");
+    check("自己改了價就不再標帶入", !text(m.tree).includes("帶入自高低點一覽"));
+    m.unmount();
+  }
 
   const blockedCases = [
     ["持倉在確認期間不見了", () => { server.positions = []; }, "已經不在了"],

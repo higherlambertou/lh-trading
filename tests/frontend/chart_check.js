@@ -65,6 +65,13 @@ const T0 = 1_760_000_040;    // 任意分鐘起點（60 的倍數）
   close(v[1], ((103 + 99 + 102) / 3 * 10 + (106 + 101 + 105) / 3 * 30) / 40, "第二根是累計加權");
   close(v[2], (111 + 109 + 110) / 3, "新場次從頭累計");
   eq(C.vwap([bar(T0, 1, 1, 1, 1, 0)]), [null], "沒有成交量就沒有 VWAP");
+  eq([...C.sessionBreaks([bar(T0, 1, 1, 1, 1), bar(T0 + 60, 1, 1, 1, 1), bar(T0 + 60 + 3600, 1, 1, 1, 1), bar(T0 + 60 + 3600 + 3599, 1, 1, 1, 1)])], [2],
+    "換盤（差 ≥ 1 小時）的那一根是斷點；第一根與差不到 1 小時的不是");
+  eq([...C.sessionBreaks([])], [], "沒有 K 棒就沒有斷點");
+  eq([...C.gapBefore([1, 2, 3, 4], new Set([2]))], [1], "斷點前最後一點畫透明（那一段的顏色取起點）");
+  eq([...C.gapBefore([1, null, 3, 4], new Set([2]))], [0], "斷點前是空值就往前找有值的點");
+  eq([...C.gapBefore([1, 2, 3], new Set([0]))], [], "第一根是斷點不用處理");
+  eq([...C.gapBefore([1, 2, 3, 4, 5], new Set([2, 4]))], [1, 3], "每個斷點各自處理");
   const lv = C.sessionLevels([a1, a2, b1]);
   eq([lv.prevClose, lv.open, lv.high, lv.low], [105, 110, 111, 109], "昨收＝上一場次最後收盤；開高低是目前場次");
   const only = C.sessionLevels([a1, a2]);
@@ -103,6 +110,10 @@ const T0 = 1_760_000_040;    // 任意分鐘起點（60 的倍數）
   const bad = C.parseToggles(JSON.stringify({ bandKey: "7", bandKind: "x", toggles: { band: "yes" } }));
   eq([bad.toggles.band, bad.bandKey, bad.bandKind], [false, "15", "term"], "壞掉的範圍帶設定用預設");
   eq(C.parseToggles(JSON.stringify({ interval: 5 })).bandKey, "15", "舊版存的設定（沒有範圍帶欄位）用預設");
+  eq(C.DEFAULT_TOGGLES.levels, false, "開高低昨收預設關（和高低點一覽的目前盤重複）");
+  eq(C.parseToggles(JSON.stringify({ toggles: { levels: true, ma5: true } })).toggles.levels, false, "舊版（沒有 v）存的開高低昨收不沿用，改成關");
+  eq(C.parseToggles(JSON.stringify({ toggles: { levels: true, ma5: true } })).toggles.ma5, true, "舊版的其他開關照舊");
+  eq(C.parseToggles(JSON.stringify({ v: 2, toggles: { levels: true } })).toggles.levels, true, "新版存的：使用者自己打開的要記得");
   const a = [bar(T0, 1, 2, 0, 1)], b = [bar(T0, 1, 2, 0, 1)];
   ok(C.sameBars(a, b), "內容一樣");
   b[0].c = 9;
@@ -125,11 +136,13 @@ Module._resolveFilename = function (req, ...r) {
   if (req === "@/lib/volumeProfile") return path.join(TMP, "volumeProfile.js");
   if (req === "@/lib/profilePrimitive") return path.join(TMP, "profilePrimitive.js");
   if (req === "@/lib/levels") return path.join(TMP, "levels.js");
+  if (req === "@/lib/fillPrice") return path.join(TMP, "fillPrice.js");
   return orig.call(this, req, ...r);
 };
 transpile(path.join(FRONT, "lib", "volumeProfile.ts"), path.join(TMP, "volumeProfile.js"));
 transpile(path.join(FRONT, "lib", "profilePrimitive.ts"), path.join(TMP, "profilePrimitive.js"));
 transpile(path.join(FRONT, "lib", "levels.ts"), path.join(TMP, "levels.js"));                   // 高低點一覽（發現 91）
+transpile(path.join(FRONT, "lib", "fillPrice.ts"), path.join(TMP, "fillPrice.js"));
 const KeyLevelsTable = transpile(path.join(FRONT, "components", "KeyLevelsTable.tsx"), path.join(TMP, "KeyLevelsTable.js")).default;
 const Comp = transpile(path.join(FRONT, "components", "PriceChart.tsx"), path.join(TMP, "panel.js")).default;
 const NAMES = ["ready", "bars", "interval", "toggles", "positions", "watches", "err", "updatedAt", "legend", "bandKey", "bandKind", "range", "rangeErr", "profile", "profileErr", "levels", "levelsErr", "lvPrefs"];
@@ -171,6 +184,7 @@ const text = (el) => (el == null || typeof el === "boolean") ? "" : typeof el ==
   const t = sets.find((s) => s[0] === "toggles");
   eq(t[1].ma5, true, "按 MA5 會打開");
   ok(JSON.parse(store.lh_chart_prefs).toggles.ma5 === true, "開關也會記起來");
+  ok(JSON.parse(store.lh_chart_prefs).v === 2, "存的設定帶版本（下次讀回不會把開高低昨收關掉）");
   ok(text(tree).includes("只顯示、不下單"), "有寫明只顯示");
 }
 {
@@ -273,15 +287,17 @@ const text = (el) => (el == null || typeof el === "boolean") ? "" : typeof el ==
   const { tree, sets } = render();
   const tb = find(tree, (e) => e.type === KeyLevelsTable);
   eq(tb.length, 1, "圖下面有一個高低點表格");
-  eq([tb[0].props.open, tb[0].props.sel], [true, ["prev_day", "prev_night"]], "預設打開、勾前日與前夜");
+  eq([tb[0].props.open, tb[0].props.sel, tb[0].props.all], [true, ["prev_day", "prev_night"], false], "預設打開、勾前日與前夜、只列有勾的");
   tb[0].props.onToggle("week");
   eq(sets.find((x) => x[0] === "lvPrefs")[1].sel, ["prev_day", "prev_night", "week"], "勾選會加進去");
   eq(JSON.parse(store.lh_chart_levels).sel, ["prev_day", "prev_night", "week"], "勾選記在 localStorage");
   tb[0].props.onOpen();
   ok(JSON.parse(store.lh_chart_levels).open === false, "收合也記起來");
-  const r2 = render({ 15: { last: 1, taifex_until: null, rows: [] }, 16: "x", 17: { open: false, sel: ["d20"] } });
+  tb[0].props.onAll();
+  ok(JSON.parse(store.lh_chart_levels).all === true, "顯示全部也記起來");
+  const r2 = render({ 15: { last: 1, taifex_until: null, rows: [] }, 16: "x", 17: { open: false, sel: ["d20"], all: true } });
   const tb2 = find(r2.tree, (e) => e.type === KeyLevelsTable)[0];
-  eq([tb2.props.d.last, tb2.props.err, tb2.props.open, tb2.props.sel], [1, "x", false, ["d20"]], "表格吃到資料、錯誤與設定");
+  eq([tb2.props.d.last, tb2.props.err, tb2.props.open, tb2.props.sel, tb2.props.all], [1, "x", false, ["d20"], true], "表格吃到資料、錯誤與設定");
 }
 
 console.log(`${passed} PASS, ${failed} FAIL`);

@@ -31,3 +31,12 @@ def test_the_chart_component_is_read_only():
     for bad in ("placeOrder", "cancel", "method: \"POST\"", "method: \"DELETE\"", "api.order.place", "api.strategy"):
         assert bad not in src and bad not in lib, bad
     assert "api.market.bars" in src and "api.position.list" in src and "api.order.watches" in src
+
+
+def test_vwap_line_breaks_at_session_changes():
+    """VWAP 每個場次重算：舊場次最後一點畫透明，線不從日盤的 VWAP 直直連到夜盤（2026-12-23 看到的垂直線）。
+    空白點（whitespace）斷不了線——圖表庫會跳過它照樣接起來，預覽實測過。"""
+    src = (ROOT / "frontend" / "components" / "PriceChart.tsx").read_text(encoding="utf-8")
+    assert "series(vwap(agg), toggles.vwap, true)" in src
+    assert "cut ? gapBefore(vals, breaks)" in src and 'gap.has(i) ? { color: "transparent" }' in src
+    assert "const breaks = sessionBreaks(agg);" in src

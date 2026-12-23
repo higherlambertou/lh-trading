@@ -19,7 +19,10 @@ Module._resolveFilename = function (req, ...r) { return map[req] || orig.call(th
 transpile(path.join(FRONT, "lib", "api.ts"), path.join(TMP, "api.js"));
 const Q = transpile(path.join(FRONT, "components", "QuoteBar.tsx"), path.join(TMP, "quotebar.js"));
 const H = transpile(path.join(FRONT, "components", "HelpToggle.tsx"), path.join(TMP, "help.js"));
+for (const lib of ["nightCarry", "trend", "backdrop", "precheck"]) { map["@/lib/" + lib] = path.join(TMP, lib + ".js"); }
+for (const lib of ["nightCarry", "trend", "backdrop", "precheck"]) transpile(path.join(FRONT, "lib", lib + ".ts"), path.join(TMP, lib + ".js"));
 const T = transpile(path.join(FRONT, "components", "TodayHint.tsx"), path.join(TMP, "today.js"));
+transpile(path.join(FRONT, "components", "MarketStrip.tsx"), path.join(TMP, "strip.js"));
 const Trades = transpile(path.join(FRONT, "components", "TradesPanel.tsx"), path.join(TMP, "trades.js")).default;
 const e = React.createElement;
 let fail = 0;
@@ -70,26 +73,41 @@ for (const order of [["TXFK6", "TMFK6"], ["TMFK6", "TXFK6"]]) {
   check("layout：第一次繪製前就從 localStorage 把 data-help 設回來", layout.includes("localStorage.getItem('help:on')==='1'") && layout.includes("dataset.help='on'") && layout.includes("dangerouslySetInnerHTML={{ __html: HELP_INIT }}"));
 }
 
-// ── 今日判斷那一行（下單面板）：狀態文字用和市場狀態面板同一張表、建議、日 K ──
+// ── 背景那一行（下單面板，2026-12-23 起）：中長期趨勢＋夜盤順風單；不再是 Hurst 狀態與「建議 scalp」──
 {
-  check("hintText：IV 偏高、不操作、日 K 偏空", T.hintText({ ready: true, state: "IV_HIGH", strategies: [], direction_label: "偏空", config: {} }) === "IV 偏高 · 建議不操作 · 日 K 偏空", T.hintText({ ready: true, state: "IV_HIGH", strategies: [], direction_label: "偏空", config: {} }));
-  check("hintText：趨勢、有建議的策略", T.hintText({ ready: true, state: "TREND", strategies: ["orb", "trend"], config: {} }) === "趨勢 · 建議orb、trend", T.hintText({ ready: true, state: "TREND", strategies: ["orb", "trend"], config: {} }));
-  check("hintText：不認得的狀態照原字、沒有方向就不寫", T.hintText({ ready: true, state: "WEIRD", config: {} }) === "WEIRD · 建議不操作");
-  stub({ 0: null });
+  const B = require(path.join(TMP, "backdrop.js"));
+  const tr = { available: true, side: -1, since: "2026-11-16", flip_price: 48512.4, date: "2026-12-23" };
+  const carry = (o) => ({ enabled: true, today: { date: "2026-12-23", hold: 0, status: "wait_exit", reason: "偏空", ...o } });
+  const now = new Date("2026-12-23T15:00:00+08:00");
+  check("hintText：趨勢＋今晚不留倉", B.hintText(tr, carry({}), now) === "中長期偏空（自 11/16） · 夜盤順風單：今晚不留倉", B.hintText(tr, carry({}), now));
+  check("hintText：偏多、今晚留倉", B.hintText({ ...tr, side: 1 }, carry({ hold: 1 }), now) === "中長期偏多（自 11/16） · 夜盤順風單：今晚留倉");
+  check("hintText：只有其中一個也寫、兩個都沒有回 null", B.hintText(tr, null, now) === "中長期偏空（自 11/16）" && B.hintText(null, carry({}), now) === "夜盤順風單：今晚不留倉"
+    && B.hintText(null, null, now) === null && B.hintText({ ...tr, available: false }, { enabled: false }, now) === null);
+  check("翻轉價：偏空看站上、偏多看跌破、沒有就不寫", B.flipText(tr) === "日盤收盤站上 48,512 才翻多" && B.flipText({ ...tr, side: 1 }) === "日盤收盤跌破 48,512 才翻空"
+    && B.flipText({ ...tr, flip_price: undefined }) === null && B.flipText(null) === null);
+  check("顏色：偏空綠、偏多紅；留倉紅", B.trendPart(tr).color === "#00e676" && B.trendPart({ ...tr, side: 1 }).color === "#ff5252" && B.carryPart(carry({ hold: 1 }), now).color === "#ff5252");
+  stub({ 0: null, 1: null });
   check("TodayHint：還沒載到就什麼都不畫", renderToStaticMarkup(e(T.default)) === "");
-  stub({ 0: { ready: false, config: {} } });
-  check("TodayHint：盤前還沒算出來也不畫", renderToStaticMarkup(e(T.default)) === "");
-  stub({ 0: { ready: true, state: "IV_HIGH", strategies: [], direction_label: "偏空", config: {} } });
+  stub({ 0: tr, 1: carry({}) });
   const rawT = renderToStaticMarkup(e(T.default)), t = strip(rawT);
-  check("TodayHint：一行「今日判斷 IV 偏高 · 建議不操作 · 日 K 偏空 只提醒」", t.includes("今日判斷") && t.includes("IV 偏高 · 建議不操作 · 日 K 偏空") && t.includes("只提醒") && !BAD.test(t), t);
-  check("TodayHint：IV 偏高用黃色", rawT.includes("color:#ffc107"), rawT);
+  check("TodayHint：一行「背景 中長期偏空（自 11/16） · 夜盤順風單：今晚不留倉 只提醒」", t.includes("背景") && t.includes("中長期偏空（自 11/16） · 夜盤順風單：今晚不留倉") && t.includes("只提醒") && !BAD.test(t), t);
+  check("TodayHint：不再出現 Hurst 狀態與建議策略", !/建議|均值回歸|scalp|今日判斷/.test(t), t);
+  check("TodayHint：偏空用綠色", rawT.includes("color:#00e676"), rawT);
+  // 頁首那條
+  const S = require(path.join(TMP, "strip.js"));
+  const pc = { day_range: { expect: { lo: 400, mid: 520, hi: 650 }, r20: 600 }, iv: { value: 36.1, percentile: 77, label: "正常", history_n: 252, note: "" }, events: [], events_note: null, event_hours: 36, as_of: 0 };
+  const st = strip(renderToStaticMarkup(e(S.StripView, { t: tr, c: carry({}), p: pc, now })));
+  check("頁首：趨勢、翻轉價、今晚、下單前檢查摘要、詳情", ["今天的背景", "中長期偏空（自 11/16）", "日盤收盤站上 48,512 才翻多", "夜盤順風單 今晚不留倉", "IV 第 77 百分位", "36 小時內無重要事件", "詳情"].every((k) => st.includes(k)) && !BAD.test(st), st);
+  check("頁首：不再出現建議策略", !/建議|scalp|vwap_revert|均值回歸/.test(st), st);
+  const st0 = strip(renderToStaticMarkup(e(S.StripView, { t: null, c: null, p: null, now })));
+  check("頁首：都還沒載到寫載入中", st0.includes("載入中") && !BAD.test(st0), st0);
 }
 
 // ── 委託卡：沒有內容時標題和「無…」同一行、沒有表格；有內容才有表格（可橫捲） ──
 {
   stub({ 0: [], 1: [], 2: null });
   const raw = renderToStaticMarkup(e(Trades)), t = strip(raw);
-  check("委託卡（空）：兩個標題各接一句「無」、沒有 <table>", t.includes("停損停利監控 無監控中的部位") && t.includes("委託紀錄 今日無委託紀錄") && !raw.includes("<table"), t);
+  check("委託卡（空）：兩個標題合成一行、沒有 <table>（2026-12-23）", t.includes("停損監控・委託 沒有監控中的部位，今天也沒有委託") && !t.includes("今日無委託紀錄") && !t.includes("無監控中的部位") && !raw.includes("<table"), t);
   stub({ 0: [{ id: "T1", action: "Buy", price: 0, deal_price: 43000, quantity: 1, deal_quantity: 1, status: "Filled", deal_time: "10:00:00" }], 1: [], 2: null });
   const raw2 = renderToStaticMarkup(e(Trades)), t2 = strip(raw2);
   check("委託卡（有委託）：表格在可橫捲的容器裡、不寫「今日無委託紀錄」", raw2.includes('class="scroll-x"') && raw2.includes("<table") && t2.includes("43,000") && !t2.includes("今日無委託紀錄") && t2.includes("無監控中的部位"), t2);

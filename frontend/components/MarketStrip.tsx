@@ -1,43 +1,52 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, MarketState } from "@/lib/api";
-import { Chip, STATE_TEXT } from "./MarketStatePanel";
+import { api } from "@/lib/api";
+import { carryPart, flipText, trendPart } from "@/lib/backdrop";
+import type { NightCarryData } from "@/lib/nightCarry";
+import { summaryLine, type Precheck } from "@/lib/precheck";
+import type { TrendData } from "@/lib/trend";
 
-// 交易頁頂端的精簡「今日判斷」：市場狀態面板搬到「市場」分頁之後，交易時仍看得到今天盤前的結論。
-// 純顯示；詳細（Hurst、IV、日誌、手動輸入 IV）在「市場」分頁。取不到資料就靜默，不影響交易面板。
-export default function MarketStrip() {
-  const [st, setSt] = useState<MarketState | null>(null);
-
-  useEffect(() => {
-    const load = async () => {
-      try { setSt(await api.market.state()); } catch { /* 靜默 */ }
-    };
-    load();
-    const id = setInterval(load, 30000);
-    return () => clearInterval(id);
-  }, []);
-
-  const today = new Date().toLocaleDateString("sv-SE");        // YYYY-MM-DD（當地日期）
-  const h = st?.hurst, iv = st?.iv;
-
+// 交易頁頂端「今天的背景」（2026-12-23 改）：中長期趨勢與翻轉價、夜盤順風單今晚留不留倉、下單前檢查的摘要（IV、事件、預期振幅）。
+// 原本的 Hurst 狀態與「建議 scalp、vwap_revert」沒通過檢驗，移到〈市場〉分頁（lib/backdrop.ts 有說明）。
+// 純顯示；取不到的項目就不寫，不影響交易面板。都是本機資料，60 秒讀一次。
+export function StripView({ t, c, p, now }: { t: TrendData | null; c: NightCarryData | null; p: Precheck | null; now: Date }) {
+  const tr = trendPart(t), flip = flipText(t), carry = carryPart(c, now);
+  const empty = !tr && !carry && !p;
   return (
     <div className="flex items-center gap-x-3 gap-y-1 flex-wrap bg-[#141420] rounded-xl border border-[#1e1e3a] px-4 py-2.5 text-[11px]">
-      <span className="text-[10px] text-[#7070a0] uppercase tracking-widest">今日判斷</span>
-      {!st ? (
-        <span className="text-[#404060]">載入中…</span>
-      ) : !st.ready ? (
-        <span className="text-[#7070a0]">尚未產生（每個交易日盤前自動計算）</span>
-      ) : (
-        <>
-          <Chip code={st.state} text={STATE_TEXT[st.state ?? ""] ?? st.state ?? "—"} />
-          <span className="text-[#7070a0]">{h?.label} + IV {iv?.label}</span>
-          <span className="text-[#e0e0f0]">建議：{(st.strategies ?? []).length ? st.strategies!.join("、") : "不操作"}</span>
-          <span className="text-[#7070a0]">日 K {st.direction_label}</span>
-          {st.date && st.date !== today && <span className="text-[#ffc107]">非今日（{st.date}）</span>}
-        </>
-      )}
+      <span className="text-[10px] text-[#7070a0] uppercase tracking-widest">今天的背景</span>
+      {empty && <span className="text-[#404060]">載入中…</span>}
+      {tr && <span className="font-semibold" style={{ color: tr.color }}>{tr.text}</span>}
+      {flip && <span className="text-[#7070a0]">{flip}</span>}
+      {carry && <span className="text-[#7070a0]">夜盤順風單 <span style={{ color: carry.color }}>{carry.text}</span></span>}
+      {p && <span className="text-[#a0a0c0]">{summaryLine(p)}</span>}
+      <span className="help text-[#404060]">只是背景，不是進場訊號；趨勢條件只到「線索」（發現 85）。</span>
       <a href="#market" className="ml-auto text-[#3b82f6] hover:underline">詳情 →</a>
     </div>
   );
+}
+
+export default function MarketStrip() {
+  const [t, setT] = useState<TrendData | null>(null);
+  const [c, setC] = useState<NightCarryData | null>(null);
+  const [p, setP] = useState<Precheck | null>(null);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const [a, b, d] = await Promise.allSettled([api.market.trend(), api.market.nightCarry(), api.market.precheck()]);
+      if (!alive) return;
+      if (a.status === "fulfilled") setT(a.value);
+      if (b.status === "fulfilled") setC(b.value);
+      if (d.status === "fulfilled") setP(d.value);
+      setNow(new Date());
+    };
+    load();
+    const id = setInterval(load, 60000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+
+  return <StripView t={t} c={c} p={p} now={now} />;
 }

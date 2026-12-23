@@ -1,24 +1,31 @@
 "use client";
 
 // 高低點一覽（update.md 發現 91）：走勢圖下面的表格，勾選的列畫成圖上的線（線由 PriceChart 畫）。只顯示、不下單。
-import { COLOR, fmt, gap, gapText, position, positionText, splitLabel, type LevelsData } from "@/lib/levels";
+import { COLOR, SHORT, fmt, gap, gapText, position, positionText, splitLabel, type LevelsData } from "@/lib/levels";
 
 interface Props {
   d: LevelsData | null;
   err: string | null;
   sel: string[];
   open: boolean;
+  all: boolean;              // false：只列有勾的期間
   onToggle: (key: string) => void;
   onOpen: () => void;
+  onAll: () => void;
+  onPick?: (price: number, label: string) => void;   // 點價位：帶進下單面板的限價（只填欄位）
 }
 
 // 手機上日期與點數分兩行（窄）；高點在現價下面、低點在現價上面＝已經破了，點數標黃
-function Price({ price, at, last, side }: { price: number; at: string; last: number | null; side: "high" | "low" }) {
+function Price({ price, at, last, side, label, onPick }: { price: number; at: string; last: number | null; side: "high" | "low"; label: string;
+  onPick?: (price: number, label: string) => void }) {
   const g = gap(price, last);
   const broken = g != null && (side === "high" ? g < 0 : g > 0);
   return (
     <>
-      <div className="font-mono text-[#e0e0f0]">{fmt(price)}</div>
+      {onPick ? (
+        <button type="button" onClick={() => onPick(price, label)} title={`把 ${label} ${fmt(price)} 帶進下單面板的限價（不會送單）`}
+          className="font-mono text-[#e0e0f0] underline decoration-dotted decoration-[#5a5a80] underline-offset-2 hover:text-[#93c5fd]">{fmt(price)}</button>
+      ) : <div className="font-mono text-[#e0e0f0]">{fmt(price)}</div>}
       <div className="text-[10px] text-[#5a5a80] whitespace-nowrap">
         <span className="block sm:inline">{at}</span>
         {g != null && <span className={`block sm:inline sm:ml-1 ${broken ? "text-[#ffc107]" : "text-[#8c8cb4]"}`}>{gapText(g)}</span>}
@@ -40,21 +47,32 @@ function Pos({ p }: { p: number | null }) {
   );
 }
 
-export default function KeyLevelsTable({ d, err, sel, open, onToggle, onOpen }: Props) {
+export default function KeyLevelsTable({ d, err, sel, open, all, onToggle, onOpen, onAll, onPick }: Props) {
   const last = d?.last ?? null;
+  const rows = d ? (all ? d.rows : d.rows.filter((r) => sel.includes(r.key))) : [];
   return (
     <div className="mt-3 border-t border-[#1e1e3a] pt-2">
+      <div className="flex items-center gap-3 flex-wrap">
       <button type="button" onClick={onOpen} aria-expanded={open} className="flex items-center gap-2 text-xs text-[#c0c0e0] hover:text-[#e0e0f0]">
         <span>{open ? "▾" : "▸"} 高低點一覽</span>
         {last != null && <span className="text-[11px] text-[#7070a0]">現價 <span className="font-mono">{fmt(last)}</span></span>}
       </button>
+      {open && d && d.rows.length > 0 && (
+        <button type="button" onClick={onAll} aria-pressed={all} className="text-[11px] text-[#4fc3f7] hover:underline">
+          {all ? "只看有勾的" : `顯示全部（${d.rows.length}）`}
+        </button>
+      )}
+      </div>
       {open && (
         <>
-          <div className="mt-1 text-[10px] text-[#8c8cb4]">勾選的畫在圖上。只是位置，不是進場訊號（前日高低的突破沒有檢驗出方向）。</div>
+          <div className="mt-1 text-[10px] text-[#8c8cb4]">勾選的畫在圖上{onPick ? "；點價位帶進下單的限價" : ""}。只是位置，不是進場訊號（前日高低的突破沒有檢驗出方向）。</div>
           {err && <div className="mt-1 text-[11px] text-[#ffc107]">⚠ {err}</div>}
           {!d && !err && <div className="mt-1 text-[11px] text-[#7070a0]">載入中…</div>}
           {d && d.rows.length === 0 && <div className="mt-1 text-[11px] text-[#7070a0]">還沒有資料（期交所日行情與即時記錄都沒有）</div>}
-          {d && d.rows.length > 0 && (
+          {d && d.rows.length > 0 && rows.length === 0 && (
+            <div className="mt-1 text-[11px] text-[#7070a0]">沒有勾選的期間；按「顯示全部」挑要畫的。</div>
+          )}
+          {rows.length > 0 && (
             <div className="scroll-x mt-1">
               <table className="w-full max-w-2xl text-[11px] tabular-nums">
                 <thead>
@@ -67,7 +85,7 @@ export default function KeyLevelsTable({ d, err, sel, open, onToggle, onOpen }: 
                   </tr>
                 </thead>
                 <tbody>
-                  {d.rows.map((r) => {
+                  {rows.map((r) => {
                     const [main, sub] = splitLabel(r.label);
                     const on = sel.includes(r.key);
                     return (
@@ -82,8 +100,8 @@ export default function KeyLevelsTable({ d, err, sel, open, onToggle, onOpen }: 
                           </div>
                           {sub && <div className="text-[10px] text-[#5a5a80] pl-3 whitespace-nowrap">{sub}</div>}
                         </td>
-                        <td className="py-1 pr-2 text-right"><Price price={r.high} at={r.high_at} last={last} side="high" /></td>
-                        <td className="py-1 pr-2 text-right"><Price price={r.low} at={r.low_at} last={last} side="low" /></td>
+                        <td className="py-1 pr-2 text-right"><Price price={r.high} at={r.high_at} last={last} side="high" label={`${SHORT[r.key] ?? r.key}高`} onPick={onPick} /></td>
+                        <td className="py-1 pr-2 text-right"><Price price={r.low} at={r.low_at} last={last} side="low" label={`${SHORT[r.key] ?? r.key}低`} onPick={onPick} /></td>
                         <td className="py-1 hidden sm:table-cell"><Pos p={position(r, last)} /></td>
                       </tr>
                     );

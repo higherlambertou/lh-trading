@@ -191,14 +191,17 @@ function renderPanel(forced = {}, props = {}, raw = false) {               // ra
     && full.includes("買賣掛單（五檔）") && full.includes("均價與基差") && full.includes("時段脈絡"));
   check("面板：外/內盤卡片下面有各合約外盤占比；舊後端沒有", full.includes("各合約外盤占比（口數）") && !renderPanel({ st: (() => { const o = base(); delete o.xc; return o; })() }).includes("各合約外盤占比"));
   check("面板：compact 模式也有三張卡片", renderPanel({ st: base() }, { compact: true }).includes("買賣掛單（五檔）"));
-  // compact（交易分頁）：只占一欄、卡片排兩欄、手機預設收起（內容 hidden lg:block）、標題列有「展開」鈕；完整版沒有這些
+  // compact（交易分頁）：只占一欄、卡片排兩欄；2026-12-23 起所有寬度都預設收成一行（振幅、價差、均價、離收盤），標題列有「展開」鈕；完整版沒有這些
   const compactHtml = renderPanel({ st: base() }, { compact: true }, true);
   check("compact：不橫跨兩欄", !compactHtml.includes("lg:col-span-2"));
   check("compact：卡片排兩欄", (compactHtml.match(/grid grid-cols-1 sm:grid-cols-2 gap-3/g) || []).length === 2 && !compactHtml.includes("md:grid-cols-3"));
-  check("compact：手機預設收起、寬螢幕照常顯示", compactHtml.includes('class="hidden lg:block space-y-4"'));
-  check("compact：標題列有展開鈕（只在窄螢幕）", /lg:hidden[^"]*"[^>]*>展開/.test(compactHtml) && compactHtml.includes('aria-expanded="false"'));
+  check("compact：預設收起（所有寬度）", compactHtml.includes('<div class="hidden">') && !compactHtml.includes("lg:block"));
+  check("compact：標題列有展開鈕（所有寬度）", /<button[^>]*aria-expanded="false"[^>]*>展開/.test(compactHtml) && !/lg:hidden[^"]*"[^>]*>展開/.test(compactHtml), compactHtml.slice(0, 1500));
+  const line = renderPanel({ st: base() }, { compact: true });
+  check("compact 收起時有一行摘要", line.includes("價差") && line.includes("均價") && !/undefined|NaN/.test(line), line.slice(0, 600));
+  check("compact 摘要：資料不完整的黃字警告留在外面", renderPanel({ st: base({ partial: true, since: "10:30:00" }) }, { compact: true }, true).includes('text-[#ffc107]">振幅資料自 10:30:00 起'));
   const openHtml = renderPanel({ st: base(), open: true }, { compact: true }, true);
-  check("compact：展開後內容顯示、鈕變收起", openHtml.includes('class="space-y-4"') && !openHtml.includes("hidden lg:block") && openHtml.includes(">收起"));
+  check("compact：展開後內容顯示、鈕變收起、摘要那行不重複", openHtml.includes('class="space-y-4"') && !openHtml.includes('<div class="hidden">') && openHtml.includes(">收起") && !openHtml.includes("flex flex-wrap gap-x-3 gap-y-0.5"));
   const fullHtml = renderPanel({ st: base() }, {}, true);
   check("完整版：橫跨兩欄、三欄卡片、沒有展開鈕、內容永遠顯示", fullHtml.includes("lg:col-span-2") && (fullHtml.match(/md:grid-cols-3/g) || []).length === 2 && !fullHtml.includes("aria-expanded") && !fullHtml.includes("hidden lg:block"));
   check("compact 收起時標題列還在（最新價看得到）", compactHtml.includes("盤中即時") && compactHtml.includes("每 3 秒更新"));
@@ -211,5 +214,13 @@ function renderPanel(forced = {}, props = {}, raw = false) {               // ra
   check("面板：免責聲明提到發現 28", renderPanel({ st: base() }).includes("發現 28"));
 }
 
+// ── compactParts（交易分頁的一行摘要）──
+{
+  const L2 = require(path.join(TMP, "intraday.js"));
+  const day = { in_session: true, range: 412, range_ratio: 0.83, book: { spread: 1, age: 2 }, vwap: { price: 37550.6, diff: 131.4, session: "night" }, ctx: { session: "night", mins_to_close: 811 } };
+  check("compactParts：振幅、價差、均價、離收盤", JSON.stringify(L2.compactParts(day)) === JSON.stringify(["日盤振幅 412 點（0.83× 近 20 日）", "價差 1 點", "夜盤均價 37,550.6（現價 +131.4）", "距夜盤收盤 13 小時 31 分"]), JSON.stringify(L2.compactParts(day)));
+  check("compactParts：收盤後振幅標已收、五檔過期不寫價差", JSON.stringify(L2.compactParts({ ...day, in_session: false, book: { spread: 1, age: 30 }, vwap: null, ctx: { session: "other" } })) === JSON.stringify(["今日日盤振幅 412 點（已收）"]));
+  check("compactParts：什麼都沒有回空陣列", L2.compactParts({ in_session: false }).length === 0);
+}
 console.log(fail ? `\n${fail} 項失敗` : "\n全部通過");
 process.exit(fail ? 1 : 0);

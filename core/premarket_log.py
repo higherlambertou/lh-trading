@@ -351,7 +351,7 @@ def _intel_path():
     return intel_reader.default_path()
 
 
-INTEL_SERIES = {"sox": ("nasdaq", "SOX.close"), "tsm": ("nasdaq", "TSM.close"), "vix": ("cboe", "VIX.close")}
+INTEL_SERIES = {"sox": ("nasdaq", "SOX.close"), "tsm": ("nasdaq", "TSM.close"), "vix": ("cboe", "VIX.close")}   # 費半／TSM 有 Yahoo 備援（intel_reader.FALLBACK）
 
 
 def last_us_weekday(now: Optional[datetime] = None) -> date:
@@ -376,7 +376,7 @@ def fetch_intel(key: str, since: date, http: Any = None, path: Any = None, now: 
     t = (now or datetime.now(UTC)).timestamp()
     try:
         with closing(intel_reader.connect_ro(p)) as conn:
-            rows = intel_reader.latest_points(conn, src, series, t, 60)
+            _, rows = intel_reader.best_points(conn, src, series, t, 60)
     except sqlite3.Error as e:
         raise SourceError("unavailable", f"讀不到 lh-intel（{type(e).__name__}）") from e
     bars = sorted(Bar(date.fromisoformat(r["event_date"]), float(r["value"]), "intel") for r in rows if r["value"] is not None and r["event_date"] >= since.isoformat())

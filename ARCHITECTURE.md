@@ -169,6 +169,10 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
   ② 下單面板：`action` 預設 `null`（沒選方向送出鈕 disabled、送單函式再擋一次）；順序＝方向 → 欄位 → `SizeHint` → `TodayHint` → 送出 → `PrecheckCard` → `StopSuggestCard`，參考卡預設收成一行摘要；**不用 sticky**（會蓋住標題與欄位）。
   ③ 可橫捲的表格用 `className="scroll-x"`（純 CSS 的邊緣淡光；背景色寫死 `#141420`，只用在卡片裡）；窄螢幕塞不下的欄位用 `hidden sm:table-cell` 藏起來、資訊另外放（市場狀態的日表點列展開、全球市場表的日期放名稱下面）。
   ④ 頁首行情條固定順序（`QuoteBar.codeRank`：TMF、TXF、MXF），不依報價先到的順序。空手時部位卡縮成一行（只有「部位資料是新的、確定沒有持倉」才縮；過期或還沒取得就維持完整版＋警告）。有部位時順序是：未保護橫幅 → 持倉列 → 五格數字 → 情境表 → 已實現損益明細（持倉最先看到；`tests/test_frontend_layout.py`、`protection_check.js`）。
+  ⑤（2026-12-23）桌面 ≥1280px（`DashboardTabs.WIDE_QUERY`）走勢圖與下單面板並排，窄螢幕下單面板在部位／委託後面；空手時停損監控與委託合成一行；盤中即時精簡版各寬度都收成一行（`intraday.compactParts`）。
+  ⑥ 頁首 `MarketStrip` 與下單面板的 `TodayHint` 是「今天的背景」（中長期趨勢、翻轉價、夜盤順風單、下單前檢查摘要，`lib/backdrop.ts`），**不再顯示市場狀態的策略建議**（scalp／vwap_revert 沒過檢驗）；只顯示、不是進場訊號。
+  ⑦ 高低點一覽的價位可點 → `lib/fillPrice.ts` 的 `lh:fill-price` 事件 → 下單面板切成期貨限價 ROD 並填價，**不選方向、不動口數與停損停利、不送單**（`tests/test_frontend_levels.py` 靜態檢查）。
+  ⑧ 走勢圖的線要在換盤處斷開：lightweight-charts 會跳過空白點照樣連線、一段線的顏色取起點，所以把舊場次最後一點畫透明（`chart.gapBefore`）。偏好設定有版本號（`PREFS_VERSION`），改預設值時加版本，舊儲存值才會重設那一項。
 
 ### 市場狀態判斷（盤前 Hurst + IV → 策略對應 → 日誌）
 
@@ -256,6 +260,7 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
   測試的暫存目錄在 macOS 要 `fs.realpathSync`（`/var` 是 `/private/var` 的連結，否則 node 會把同一個模組載入兩份）。
 - **〈資訊〉分頁**（update.md 發現 49；`core/intel_reader.py`、`api/routes_intel.py`、`GET /api/intel/summary`、前端 `IntelPanel.tsx`／`lib/intel.ts`）：**唯讀**顯示另一個 repo（`lh-intel`，獨立常駐服務）收集的資料庫 `intel.db`——近期事件倒數、全球市場收盤、籌碼（三大法人期貨／選擇權／Put-Call／現貨／融資融券）、新聞標題、收集器狀態。
   **純顯示、不碰下單**：沒有任何策略、風控、下單、券商模組可以讀它（`tests/test_intel_reader.py` 靜態檢查）；`file:…?mode=ro` 開啟、永遠不丟例外（找不到、打不開、版本比 `SUPPORTED_SCHEMA` 新、讀到一半出錯＝`available: false`＋原因）、同步 SQLite 讀取走 `asyncio.to_thread`、10 秒快取。路徑 `INTEL_DB`（預設 `../lh-intel/data/intel.db`）。
+  **備援序列**（2026-12-23）：`intel_reader.FALLBACK` 把 Nasdaq 的費半／台積電 ADR 對到 lh-intel 的 Yahoo 備援（`yahoo_us`）；`best_points` 只在備援的最新日期**比主來源新**才改用，〈資訊〉的全球市場與盤前快照的 intel 來源都走它。
   ⚠ **「顯示現在」與「研究用的 as_of」是兩回事**：面板用 `fetched_at ≤ 現在`（含事後回補的列），lh-intel 的 as_of 規則（回補列預設不可見）是防偷看用的；**任何研究、回測、進決策的程式都必須照 lh-intel/intel/read.py，不能用 `intel_reader.py`**。
   新增要顯示的序列時，同步 `MARKETS`／chips 區塊與前端；lh-intel 的 schema 改了，`tests/intel_fixture.py` 的複本要跟著改（有對照測試會抓到）。
 - **事件日分析**（update.md 發現 50；`core/event_day_study.py`、`python -m core.event_day_study run`，離線研究、結果存 `data/event_day_result.json`、只跑一次）：FOMC／CPI／非農的「反應日」（開盤晚於事件時間的第一個日盤）日盤振幅與開盤跳空，是否系統性比平常大。事件日期讀 lh-intel 的 `intel.db`（`fed` 的 FOMC 聲明時間；`fred_hist` 的 CPI／非農歷史發布日，`python -m intel backfill fred_releases` 回補），**研究讀取不套 as_of**（日期是事實），也**不能**用 `intel_reader`（那是顯示用）。

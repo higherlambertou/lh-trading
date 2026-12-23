@@ -33,6 +33,22 @@ const TABS: { id: Tab; label: string; hint: string }[] = [
 
 const isTab = (x: string): x is Tab => TABS.some((t) => t.id === x);
 const GRID = "grid grid-cols-1 lg:grid-cols-2 gap-4";
+export const WIDE_QUERY = "(min-width: 1280px)";
+
+/** 寬螢幕（≥1280px）：走勢圖與下單面板並排。用 JS 判斷而不是 CSS 隱藏兩份：下單面板只能掛一個（表單、確認狀態、輪詢都不能有兩份）。
+ *  分頁內容要等讀到網址才掛載（伺服器端不渲染），所以初值直接讀 matchMedia，不會先掛在下面再搬上來。 */
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(WIDE_QUERY).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const m = window.matchMedia(WIDE_QUERY);
+    const f = () => setWide(m.matches);
+    f();
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return wide;
+}
 
 /**
  * 四個分頁，用網址的 # 記住在哪一頁（可加書籤；切換正式盤／模擬盤會 reload，也會留在同一頁）。
@@ -48,6 +64,7 @@ const GRID = "grid grid-cols-1 lg:grid-cols-2 gap-4";
 export default function DashboardTabs() {
   const [tab, setTab] = useState<Tab | null>(null);          // null＝還沒讀到網址；先不掛載，避免先掛錯的分頁再切換
   const [analysisOpened, setAnalysisOpened] = useState(false);
+  const wide = useWide();
 
   useEffect(() => {
     const read = () => {
@@ -88,13 +105,17 @@ export default function DashboardTabs() {
           <>
             <div className={tab === "trade" ? "space-y-4" : "hidden"}>
               <MarketStrip />
-              <PriceChart active={tab === "trade"} />
+              {/* ≥1280px：走勢圖左、下單面板右（看價格與下單不用上下捲）；較窄維持原本順序（部位、委託、下單在圖下面） */}
+              <div className={wide ? "grid grid-cols-[minmax(0,1fr)_440px] gap-4 items-start" : ""}>
+                <PriceChart active={tab === "trade"} />
+                {wide && <OrderPanel />}
+              </div>
               {/* 手動交易的動線：部位＋停損監控／委託在最上面、下單面板緊接著（旁邊是盤中即時，手機預設收起）、研究用的放最後 */}
               {/* items-start：兩欄各自照內容高度，空手時右邊的委託卡不會被撐成一大塊空白 */}
               <div className={`${GRID} lg:items-start`}>
                 <PositionPanel />
                 <TradesPanel />
-                <OrderPanel />
+                {!wide && <OrderPanel />}
                 <LiveStatePanel compact />
                 <Folded id="strategy" title="自動策略" defaultOpen={isSimMode()} keepMounted
                   why="7 個策略、154 組參數的回測扣掉成本後都沒有找到優勢（update.md 發現 22、23），正式盤預設收起；收起不會停止任何正在跑的策略。">

@@ -48,6 +48,8 @@ MARKETS = (
     ("HSI", "恒生指數", "yahoo", "HSI.close", "points", "price"),
     ("KS11", "KOSPI", "yahoo", "KS11.close", "points", "price"),
 )
+# 備援序列：Nasdaq 從 2026-12-18 起擋 lh-intel 的 IP，lh-intel 另外從 Yahoo 收同一批（source 'yahoo'）。比較新的那條才用；一樣新用主要的
+FALLBACK = {("nasdaq", "SOX.close"): ("yahoo", "SOX.close"), ("nasdaq", "TSM.close"): ("yahoo", "TSM.close")}
 FUT_COMMODITIES = (("TX", "臺股期貨（大台）"), ("MTX", "小型臺指"), ("TMF", "微型臺指"))
 WHO = (("foreign", "外資"), ("dealer", "自營商"), ("trust", "投信"))
 SOURCE_LABEL = {"cna": "中央社"}
@@ -75,6 +77,17 @@ def latest_points(conn: sqlite3.Connection, source: str, series: str, t: float, 
         {"s": source, "se": series, "t": t, "n": n}).fetchall()
 
 
+def best_points(conn: sqlite3.Connection, source: str, series: str, t: float, n: int = 2) -> tuple[str, list[sqlite3.Row]]:
+    """latest_points，但有備援序列（FALLBACK）時取最新日期比較新的那條；回傳（用到的 source, 列）。兩條不混用（變動用同一個來源的前後兩天）。"""
+    rows = latest_points(conn, source, series, t, n)
+    alt = FALLBACK.get((source, series))
+    if alt:
+        other = latest_points(conn, alt[0], alt[1], t, n)
+        if other and (not rows or other[0]["event_date"] > rows[0]["event_date"]):
+            return alt[0], other
+    return source, rows
+
+
 def _vals(rows: list[sqlite3.Row]) -> list[tuple[str, Optional[float]]]:
     return [(r["event_date"], r["value"]) for r in rows]
 
@@ -92,7 +105,8 @@ def _delta(cur: Optional[float], prev: Optional[float]) -> Optional[float]:
 def markets(conn: sqlite3.Connection, t: float, today: date) -> list[dict[str, Any]]:
     out = []
     for key, label, source, series, unit, kind in MARKETS:
-        pts = _vals(latest_points(conn, source, series, t, 2))
+        source, rows = best_points(conn, source, series, t, 2)
+        pts = _vals(rows)
         if not pts:
             out.append({"key": key, "label": label, "source": source, "unit": unit, "kind": kind, "value": None, "date": None})
             continue

@@ -39,7 +39,7 @@ Module._resolveFilename = function (req, ...r) {
   if (req === "@/lib/optionSeries") return path.join(TMP, "optionSeries.js");
   // 送出結果（OrderResult）與平倉流程在 close_check.js 檢查
   if (req === "./OrderResult") return path.join(TMP, "result_stub.js");
-  for (const lib of ["closeOrder", "orderResult", "staleness"]) if (req === `@/lib/${lib}`) return path.join(TMP, `${lib}.js`);
+  for (const lib of ["closeOrder", "orderResult", "staleness", "fillPrice"]) if (req === `@/lib/${lib}`) return path.join(TMP, `${lib}.js`);
   return orig.call(this, req, ...r);
 };
 const SuggestCard = require(path.join(TMP, "suggest_stub.js")).default;
@@ -47,14 +47,14 @@ const SizeHint = require(path.join(TMP, "size_stub.js")).default;
 const Precheck = require(path.join(TMP, "precheck_stub.js")).default;
 const TodayHint = require(path.join(TMP, "today_stub.js")).default;
 transpile(path.join(FRONT, "lib", "optionSeries.ts"), path.join(TMP, "optionSeries.js"));
-for (const lib of ["closeOrder", "orderResult", "staleness"]) transpile(path.join(FRONT, "lib", `${lib}.ts`), path.join(TMP, `${lib}.js`));
+for (const lib of ["closeOrder", "orderResult", "staleness", "fillPrice"]) transpile(path.join(FRONT, "lib", `${lib}.ts`), path.join(TMP, `${lib}.js`));
 fs.writeFileSync(path.join(TMP, "result_stub.js"), "module.exports = { __esModule: true, default: function OrderResultStub() { return null; } };");
 const Comp = transpile(path.join(FRONT, "components", "OrderPanel.tsx"), path.join(TMP, "panel.js")).default;
 
 // 狀態順序必須和元件裡 useState 的宣告順序一致
 const NAMES = ["mode", "action", "quantity", "orderType", "limitPrice", "stopLoss", "takeProfit", "busy", "result", "armedFor",
                "contract", "priceType", "futPrice", "dayTrade",
-               "right", "series", "seriesSel", "strikes", "strike", "exitBuffer", "optLoading", "optErr", "optQuote", "underlying", "autoFill", "closing"];
+               "right", "series", "seriesSel", "strikes", "strike", "exitBuffer", "optLoading", "optErr", "optQuote", "underlying", "autoFill", "closing", "filledFrom"];
 const IDX = Object.fromEntries(NAMES.map((n, i) => [n, i]));
 // 方向預設是「沒選」（2026-11-12）：既有的案例都要先選好方向，這裡一律預設 Buy；要測沒選的情況就明確傳 action: null
 function render(forced = {}) {

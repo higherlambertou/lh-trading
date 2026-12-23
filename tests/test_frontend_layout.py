@@ -25,7 +25,10 @@ def test_trade_tab_order_puts_positions_and_orders_before_the_research_panels():
     src = _read("DashboardTabs.tsx")
     trade = src[src.index('tab === "trade" ? "space-y-4"'):src.index('tab === "market"')]
     order = [m.group(1) for m in re.finditer(r"<(PriceChart|PositionPanel|TradesPanel|OrderPanel|LiveStatePanel|StrategyPanel|EntryLabelCard)\b", trade)]
-    assert order == ["PriceChart", "PositionPanel", "TradesPanel", "OrderPanel", "LiveStatePanel", "StrategyPanel", "EntryLabelCard"], order
+    assert order == ["PriceChart", "OrderPanel", "PositionPanel", "TradesPanel", "OrderPanel", "LiveStatePanel", "StrategyPanel", "EntryLabelCard"], order
+    # 寬螢幕：下單面板在走勢圖右邊；較窄：在部位與委託後面。兩處互斥，永遠只掛一個
+    assert "{wide && <OrderPanel />}" in trade and "{!wide && <OrderPanel />}" in trade and trade.count("<OrderPanel />") == 2
+    assert 'export const WIDE_QUERY = "(min-width: 1280px)";' in src and 'grid grid-cols-[minmax(0,1fr)_440px]' in trade
     assert "<LiveStatePanel compact />" in trade
     # 市場分頁用完整版（橫跨兩欄）
     market = src[src.index('tab === "market"'):src.index('tab === "intel"')]
@@ -37,8 +40,9 @@ def test_live_state_panel_compact_is_one_column_and_folds_on_phones():
     assert 'const [open, setOpen] = useState(false);' in src
     assert '${compact ? "" : "lg:col-span-2 "}' in src
     assert 'const cols = compact ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : "grid grid-cols-1 md:grid-cols-3 gap-3";' in src
-    assert '<div className={compact && !open ? "hidden lg:block space-y-4" : "space-y-4"}>' in src
-    assert 'className="lg:hidden flex items-center gap-0.5' in src and "aria-expanded={open}" in src
+    # 2026-12-23：所有寬度都預設收成一行（compactParts），展開才看六張卡片
+    assert '<div className={compact && !open ? "hidden" : "space-y-4"}>' in src and "compactParts(st).map(" in src
+    assert 'className="flex items-center gap-0.5 text-[11px]' in src and "aria-expanded={open}" in src and "lg:hidden" not in src
     assert "<IntradayCards st={st} cols={cols} />" in src
     cards = _read("IntradayCards.tsx")
     assert 'cols = "grid grid-cols-1 md:grid-cols-3 gap-3"' in cards and "<div className={cols}>" in cards     # 預設不變
@@ -78,7 +82,10 @@ def test_today_hint_is_display_only():
     src = _read("TodayHint.tsx")
     for bad in ("placeOrder", "api.order", "fetch(", 'method: "POST"', "setStopLoss", "setAction"):
         assert bad not in src, bad
-    assert "api.market.state()" in src and "只提醒" in src
+    assert "api.market.trend()" in src and "api.market.nightCarry()" in src and "只提醒" in src
+    assert "api.market.state()" not in src and "strategies" not in src                       # 2026-12-23：不再放沒通過檢驗的 Hurst 狀態與建議策略
+    strip = _read("MarketStrip.tsx")
+    assert "api.market.state()" not in strip and "strategies" not in strip and "STATE_TEXT" not in strip
 
 
 # ── 2026-11-12：空手精簡、兩欄不互撐、行情順序 ─────────────────────────
@@ -132,6 +139,9 @@ def test_tables_scroll_with_a_hint_on_phones():
     msp = _read("MarketStatePanel.tsx")
     assert 'const NOTE_COLS = ["判斷依據", "備註"];' in msp and msp.count('"hidden sm:table-cell') == 2             # 兩個輸入欄在窄螢幕藏起來（表頭與儲存格）
     assert "const [expanded, setExpanded] = useState<string | null>(null);" in msp and '<tr className="sm:hidden">' in msp   # 點一列才展開
+    # 2026-12-23：日誌預設只列最近 3 天，按鈕看全部（原本 14 列空白輸入框佔掉大半頁）
+    assert "export const JOURNAL_SHOW = 3;" in msp and "const shown = allDays ? rows : rows.slice(0, JOURNAL_SHOW);" in msp and "{shown.map((r) => (" in msp
+    assert "{rows.length > JOURNAL_SHOW && (" in msp and "顯示全部 ${rows.length} 天" in msp
     intel = _read("IntelPanel.tsx")
     assert intel.count("hidden sm:table-cell") == 2 and '<div className="sm:hidden text-[10px] font-mono"' in intel   # 日期放到名稱下面
 

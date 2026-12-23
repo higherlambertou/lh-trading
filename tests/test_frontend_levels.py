@@ -30,3 +30,20 @@ def test_display_only_and_wired_into_the_chart():
     chart = (FRONT / "components" / "PriceChart.tsx").read_text(encoding="utf-8")
     assert "<KeyLevelsTable " in chart and "keyLevelLines(levels, lvPrefs.sel)" in chart and "api.market.levels()" in chart
     assert 'levels: () => req<LevelsData>("/market/levels")' in (FRONT / "lib" / "api.ts").read_text(encoding="utf-8")
+
+
+def test_clicking_a_level_only_fills_the_limit_price():
+    """點高低點的價位：下單面板只換成限價（ROD）並填價，方向、口數、停損停利都不動，也不送單（發現 91 之後的改善第 5 項）。"""
+    panel = (FRONT / "components" / "OrderPanel.tsx").read_text(encoding="utf-8")
+    start = panel.index("const onFill = (ev: Event) => {")
+    block = panel[start:panel.index("window.addEventListener(FILL_PRICE_EVENT, onFill);")]
+    for must in ('setPriceType("LMT");', 'setOrderType("ROD");', "setLimitPrice(String(req.price));", 'setMode("future");'):
+        assert must in block, must
+    for bad in ("setAction(", "setQuantity(", "setStopLoss(", "setTakeProfit(", "submit", "api.", "setArmedFor(", "setDayTrade("):
+        assert bad not in block, bad
+    assert "return () => window.removeEventListener(FILL_PRICE_EVENT, onFill);" in panel
+    fill = (FRONT / "lib" / "fillPrice.ts").read_text(encoding="utf-8")
+    for bad in ("api.", "fetch(", "placeOrder", 'method: "POST"'):
+        assert bad not in fill, bad
+    chart = (FRONT / "components" / "PriceChart.tsx").read_text(encoding="utf-8")
+    assert "onPick={(p, l) => requestFillPrice(p, l)}" in chart

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Radio, ChevronDown, ChevronUp } from "lucide-react";
 import { api, LiveState, FlowWindow } from "@/lib/api";
 import IntradayCards, { CrossFlow } from "./IntradayCards";
+import { compactParts } from "@/lib/intraday";
 
 const GREEN = "#00e676";
 const RED = "#ff1744";
@@ -52,12 +53,13 @@ function FlowRow({ label, w, up, down }: { label: string; w: FlowWindow | undefi
   );
 }
 
-// compact：放在「交易」分頁時用——只占一欄（下單面板旁邊）、卡片排兩欄、免責說明縮成一行（完整說明在「市場」分頁的同一個面板）；
-// 手機寬度預設收起只留標題列（六張卡片很長，會把下單面板推到好幾屏之外），點標題展開。
+// compact：放在「交易」分頁時用——只占一欄、卡片排兩欄、免責說明縮成一行（完整說明在「市場」分頁的同一個面板）。
+// 2026-12-23 起 compact 在所有寬度都預設收成一行（振幅、價差、均價、離收盤多久；lib/intraday.ts 的 compactParts），
+// 外內盤、各合約占比、五檔失衡、與盤前判斷都沒有方向上的預測力（發現 13、14、36），按「展開」才看六張卡片。
 export default function LiveStatePanel({ compact = false }: { compact?: boolean }) {
   const [st, setSt] = useState<LiveState | null>(null);
   const [err, setErr] = useState(false);
-  const [open, setOpen] = useState(false);                     // 只在 compact＋窄螢幕有作用（寬螢幕一律展開）
+  const [open, setOpen] = useState(false);                     // 只在 compact 有作用：預設收成一行
 
   const load = useCallback(async () => {
     try {
@@ -97,13 +99,20 @@ export default function LiveStatePanel({ compact = false }: { compact?: boolean 
         </span>
         {compact && (
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
-            className="lg:hidden flex items-center gap-0.5 text-[11px] text-[#7070a0] hover:text-[#e0e0f0]">
+            className="flex items-center gap-0.5 text-[11px] text-[#7070a0] hover:text-[#e0e0f0]">
             {open ? "收起" : "展開"}{open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
         )}
       </div>
 
-      <div className={compact && !open ? "hidden lg:block space-y-4" : "space-y-4"}>
+      {compact && !open && (
+        <div className="text-[11px] text-[#a0a0c0] font-mono flex flex-wrap gap-x-3 gap-y-0.5">
+          {!st?.ready ? <span className="text-[#404060]">尚未收到行情</span>
+            : compactParts(st).map((t) => <span key={t}>{t}</span>)}
+          {st?.ready && st.partial && <span className="text-[#ffc107]">振幅資料自 {st.since} 起（可能少算開盤段）</span>}
+        </div>
+      )}
+      <div className={compact && !open ? "hidden" : "space-y-4"}>
       {!st?.ready ? (
         <p className="text-[11px] text-[#404060]">尚未收到行情（券商連線並有成交後會顯示）。</p>
       ) : (

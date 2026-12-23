@@ -115,6 +115,26 @@ export function vwap(bars: Bar[], gapSec: number = SESSION_GAP_SEC): (number | n
   return out;
 }
 
+/** 每個新場次第一根的索引（和前一根差 ≥ gapSec；不含整串的第一根）。VWAP 每個場次重算，線要在這裡斷開，
+ *  否則會從上一個場次的 VWAP 直直連到新場次（看起來像價格暴跌）。 */
+export function sessionBreaks(bars: Bar[], gapSec: number = SESSION_GAP_SEC): Set<number> {
+  const out = new Set<number>();
+  for (let i = 1; i < bars.length; i++) if (bars[i].t - bars[i - 1].t >= gapSec) out.add(i);
+  return out;
+}
+
+// 線在斷點斷開：lightweight-charts 會跳過空白點、照樣把線接起來，而且一段線的顏色取「起點」那一點；
+// 所以把每個斷點前最後一個有值的點挑出來（畫成透明），換盤那一段就看不到（2026-12-23 預覽實測）。
+export function gapBefore(vals: (number | null)[], breaks: Set<number>): Set<number> {
+  const out = new Set<number>();
+  let last = -1;
+  for (let i = 0; i < vals.length; i++) {
+    if (breaks.has(i) && last >= 0) out.add(last);
+    if (vals[i] != null) last = i;
+  }
+  return out;
+}
+
 export interface Levels {
   prevClose: number | null;   // 上一個場次的最後一個收盤
   open: number | null;        // 目前場次第一根的開盤
@@ -177,7 +197,9 @@ export interface Toggles {
   profile: boolean;  // 價量分布（update.md 發現 77）：右側每個價位的成交量＋前一個日盤的 POC／價值區線
 }
 
-export const DEFAULT_TOGGLES: Toggles = { ma5: false, ma20: true, ma60: false, vwap: true, levels: true, position: true, band: false, profile: true };
+// levels（開高低昨收）2026-12-23 起預設關：和走勢圖下的高低點一覽「目前盤」重複，開著時價格軸上的標籤擠成一團
+export const DEFAULT_TOGGLES: Toggles = { ma5: false, ma20: true, ma60: false, vwap: true, levels: false, position: true, band: false, profile: true };
+export const PREFS_VERSION = 2;          // 2：開高低昨收改預設關，舊版（沒有 v）存的那個開關不沿用，其他照舊
 
 export interface Prefs {
   interval: Interval;
@@ -197,6 +219,7 @@ export function parseToggles(raw: string | null): Prefs {
     for (const k of Object.keys(DEFAULT_TOGGLES) as (keyof Toggles)[]) {
       if (typeof o?.toggles?.[k] === "boolean") toggles[k] = o.toggles[k];
     }
+    if (!(Number(o?.v) >= 2)) toggles.levels = DEFAULT_TOGGLES.levels;
     return { interval, toggles, bandKey: isBandKey(o?.bandKey) ? o.bandKey : "15", bandKind: o?.bandKind === "path" ? "path" : "term" };
   } catch {
     return base;

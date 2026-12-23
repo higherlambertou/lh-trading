@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ArrowDown } from "lucide-react";
 import { api, apiErrorDetail, isSimMode, notifyOrderPlaced } from "@/lib/api";
 import { CLOSE_REQUEST_EVENT, checkClose, type CloseRequest } from "@/lib/closeOrder";
+import { FILL_PRICE_EVENT, type FillPrice } from "@/lib/fillPrice";
 import { orderErrorText } from "@/lib/orderResult";
 import { posLimit } from "@/lib/staleness";
 import { defaultSeriesKey, parseSeriesKey, seriesKey, seriesShort, type OptionSeries } from "@/lib/optionSeries";
@@ -104,6 +105,8 @@ export default function OrderPanel() {
   const [autoFill, setAutoFill] = useState<string | null>(null);
   // 平倉模式（持倉列的「平倉」鈕帶進來的）
   const [closing, setClosing] = useState<CloseRequest | null>(null);
+  // 高低點一覽點進來的價位（發現 91）：只用來在限價欄下面標「帶入的是哪個價位」
+  const [filledFrom, setFilledFrom] = useState<FillPrice | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const fillKey = `${action}|${seriesSel}|${strike}|${right}`;
@@ -150,6 +153,24 @@ export default function OrderPanel() {
     };
     window.addEventListener(CLOSE_REQUEST_EVENT, onClose);
     return () => window.removeEventListener(CLOSE_REQUEST_EVENT, onClose);
+  }, []);
+
+  // 高低點一覽點了價位：只帶進限價（ROD），方向與口數不動、不送單；選擇權模式切回期貨（三個期貨合約同一個指數，價位通用）
+  useEffect(() => {
+    const onFill = (ev: Event) => {
+      const req = (ev as CustomEvent<FillPrice>).detail;
+      if (!req || !(req.price > 0)) return;
+      setMode("future");
+      setPriceType("LMT");
+      setOrderType("ROD");
+      setLimitPrice(String(req.price));
+      setAutoFill(null);
+      setFilledFrom(req);
+      setResult(null);
+      rootRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    window.addEventListener(FILL_PRICE_EVENT, onFill);
+    return () => window.removeEventListener(FILL_PRICE_EVENT, onFill);
   }, []);
 
   // 離開平倉模式：方向一併清掉，免得帶入的反向單被當成新倉送出去
@@ -725,6 +746,9 @@ export default function OrderPanel() {
               placeholder={isOption ? "例：120" : "例：21500"}
               className={monoCls}
             />
+            {!isOption && filledFrom && limit === String(filledFrom.price) && (
+              <div className="mt-1 text-[10px] text-[#8c8cb4]">帶入自高低點一覽：{filledFrom.label} {filledFrom.price.toLocaleString()}（方向自己選）</div>
+            )}
           </div>
         )}
 

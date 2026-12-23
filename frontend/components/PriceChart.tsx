@@ -6,13 +6,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IChartApi, IPriceLine, ISeriesApi, UTCTimestamp } from "lightweight-charts";
 import { api } from "@/lib/api";
 import {
-  aggregate, DEFAULT_TOGGLES, INTERVALS, mergeBars, parseToggles, positionLines, sameBars, sessionLevels, sma, TZ_OFFSET, vwap,
+  aggregate, DEFAULT_TOGGLES, INTERVALS, PREFS_VERSION, mergeBars, parseToggles, gapBefore, positionLines, sameBars, sessionBreaks, sessionLevels, sma, TZ_OFFSET, vwap,
   type Bar, type Interval, type Toggles, FILL_COLOR, needsReload } from "@/lib/chart";
 import type { Position, Watch } from "@/lib/api";
 import { BAND_KEYS, KINDS, bandLines, bandText, edge, fmt as fmtP, hasClose, pickBand, type BandKey, type Kind, type RangeData } from "@/lib/range";
 import { ProfilePrimitive } from "@/lib/profilePrimitive";
 import { STORE_KEY as LEVELS_KEY, keyLevelLines, parsePrefs as parseLevelPrefs, toggleSel, type LevelsData } from "@/lib/levels";
 import KeyLevelsTable from "./KeyLevelsTable";
+import { requestFillPrice } from "@/lib/fillPrice";
 import { HELP_TEXT as PROFILE_HELP, PAD_FRAC, PANE_BG, POLL_MS as PROFILE_POLL_MS, SELL_COLOR, BUY_COLOR, captionShort, captionText, type ProfileData } from "@/lib/volumeProfile";
 
 const STORE_KEY = "lh_chart_prefs";
@@ -105,7 +106,7 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
     } catch { /* 沒有 localStorage：用預設 */ }
   }, []);
 
-  const saveLv = (p: { open: boolean; sel: string[] }) => {
+  const saveLv = (p: { open: boolean; sel: string[]; all: boolean }) => {
     setLvPrefs(p);
     try { localStorage.setItem(LEVELS_KEY, JSON.stringify(p)); } catch { /* 忽略 */ }
   };
@@ -125,7 +126,7 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
   }, [active, wantLevels]);
 
   const save = useCallback((i: Interval, t: Toggles, bk: BandKey = bandKey, kd: Kind = bandKind) => {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ interval: i, toggles: t, bandKey: bk, bandKind: kd })); } catch { /* 忽略 */ }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: PREFS_VERSION, interval: i, toggles: t, bandKey: bk, bandKind: kd })); } catch { /* 忽略 */ }
   }, [bandKey, bandKind]);
 
   // 建圖（一次）。lightweight-charts 用動態載入，避免伺服器端渲染時碰到 window。
@@ -261,12 +262,17 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
       ...(b.f ? { color: FILL_COLOR, wickColor: FILL_COLOR, borderColor: FILL_COLOR } : {}) })));      // 回補的 K 棒畫成灰色（發現 66）
     r.volume.setData(agg.map((b) => ({ time: time(b.t), value: b.v, color: b.c >= b.o ? `${UP}66` : `${DOWN}66` })));
     const closes = agg.map((b) => b.c);
-    const series = (vals: (number | null)[], on: boolean) =>
-      on ? vals.flatMap((v, i) => (v == null ? [] : [{ time: time(agg[i].t), value: v }])) : [];
+    const breaks = sessionBreaks(agg);
+    // cut：舊場次最後一點畫成透明，線在換盤處斷開（VWAP 每個場次重算；空白點斷不了線，見 gapBefore）
+    const series = (vals: (number | null)[], on: boolean, cut = false) => {
+      if (!on) return [];
+      const gap = cut ? gapBefore(vals, breaks) : new Set<number>();
+      return vals.flatMap((v, i) => (v == null ? [] : [{ time: time(agg[i].t), value: v, ...(gap.has(i) ? { color: "transparent" } : {}) }]));
+    };
     r.ma5?.setData(series(sma(closes, 5), toggles.ma5));
     r.ma20?.setData(series(sma(closes, 20), toggles.ma20));
     r.ma60?.setData(series(sma(closes, 60), toggles.ma60));
-    r.vwap?.setData(series(vwap(agg), toggles.vwap));
+    r.vwap?.setData(series(vwap(agg), toggles.vwap, true));
     if (agg.length && (drawn.current.key !== key || drawn.current.n === 0)) {
       ts.setVisibleLogicalRange({ from: Math.max(0, agg.length - VISIBLE_BARS), to: agg.length + pad });
     } else if (atEnd) {
@@ -410,8 +416,9 @@ export default function PriceChart({ active = true }: { active?: boolean }) {
         {err && <span className="text-[#ffc107]">⚠ {err}</span>}
         {updatedAt && !err && <span>更新 {new Date(updatedAt).toLocaleTimeString("zh-TW", { hour12: false })}</span>}
       </div>
-      <KeyLevelsTable d={levels} err={levelsErr} sel={lvPrefs.sel} open={lvPrefs.open}
-        onToggle={(k) => saveLv({ ...lvPrefs, sel: toggleSel(lvPrefs.sel, k) })} onOpen={() => saveLv({ ...lvPrefs, open: !lvPrefs.open })} />
+      <KeyLevelsTable d={levels} err={levelsErr} sel={lvPrefs.sel} open={lvPrefs.open} all={lvPrefs.all}
+        onToggle={(k) => saveLv({ ...lvPrefs, sel: toggleSel(lvPrefs.sel, k) })} onOpen={() => saveLv({ ...lvPrefs, open: !lvPrefs.open })}
+        onAll={() => saveLv({ ...lvPrefs, all: !lvPrefs.all })} onPick={(p, l) => requestFillPrice(p, l)} />
     </div>
   );
 }

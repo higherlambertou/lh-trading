@@ -88,6 +88,27 @@ def test_markets_give_change_percent_age_and_handle_missing_series(db, tmp_path)
     assert [x["key"] for x in ir.markets(ir.connect_ro(tmp_path / "intel.db"), NOW, TODAY)] == [k[0] for k in ir.MARKETS]
 
 
+def test_sox_and_tsm_fall_back_to_the_yahoo_series_when_it_is_newer(db, tmp_path):
+    obs(db, "nasdaq", "SOX.close", "2026-10-14", 100.0, NOW - 90 * H)
+    obs(db, "nasdaq", "SOX.close", "2026-10-15", 101.0, NOW - 60 * H)
+    obs(db, "yahoo", "SOX.close", "2026-10-15", 101.5, NOW - 60 * H)
+    obs(db, "yahoo", "SOX.close", "2026-10-16", 96.0, NOW - 20 * H)                              # Nasdaq 擋 IP：只有 Yahoo 有 10/16
+    obs(db, "nasdaq", "TSM.close", "2026-10-15", 400.0, NOW - 60 * H)
+    obs(db, "nasdaq", "TSM.close", "2026-10-16", 412.61, NOW - 20 * H)
+    obs(db, "yahoo", "TSM.close", "2026-10-16", 412.0, NOW - 20 * H)                             # 一樣新：用主要的 Nasdaq
+    obs(db, "yahoo", "N225.close", "2026-10-16", 1.0, NOW - 20 * H)
+    obs(db, "yahoo", "SOX.close", "2026-10-19", 50.0, NOW + H)                                    # 還沒抓到的：不算
+    m = {x["key"]: x for x in ir.markets(ir.connect_ro(tmp_path / "intel.db"), NOW, TODAY)}
+    s = m["SOX"]
+    assert (s["source"], s["value"], s["prev"], s["date"]) == ("yahoo", 96.0, 101.5, "2026-10-16")    # 變動用同一個來源的前一天，不混
+    t = m["TSM"]
+    assert (t["source"], t["value"], t["prev"]) == ("nasdaq", 412.61, 400.0)
+    assert m["VIX"]["source"] == "cboe" and m["VIX"]["value"] is None                            # 沒有備援的序列照舊
+    c = ir.connect_ro(tmp_path / "intel.db")
+    assert ir.best_points(c, "nasdaq", "SOX.close", NOW - 70 * H, 2)[0] == "nasdaq"                   # 那時 Yahoo 還沒抓到
+    assert ir.best_points(c, "cboe", "VIX.close", NOW, 2) == ("cboe", [])
+
+
 def test_a_missing_value_is_shown_as_missing_not_zero(db, tmp_path):
     obs(db, "yahoo", "HSI.close", "2026-10-16", None, NOW - 10 * H)
     h = {x["key"]: x for x in ir.markets(ir.connect_ro(tmp_path / "intel.db"), NOW, TODAY)}["HSI"]

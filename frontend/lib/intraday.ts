@@ -56,3 +56,28 @@ export function profileHeights(profile: number[] | undefined): number[] {
   const mx = Math.max(...profile);
   return mx > 0 ? profile.map((v) => Math.max(0.08, v / mx)) : profile.map(() => 0.08);
 }
+
+// 交易分頁的〈盤中即時〉精簡版（2026-12-23）：只留一行有用的——振幅、價差、交易所均價、離收盤多久；
+// 外內盤占比、各合約占比、五檔失衡、與盤前判斷協調與否都檢驗過沒有方向上的預測力（發現 13、14、36），點「展開」才看。
+// st 用最小的結構描述，避免這個純函式檔去引用 api.ts。
+export interface CompactSource {
+  in_session: boolean;
+  range?: number | null;
+  range_ratio?: number | null;
+  book?: { spread: number | null; age: number } | null;
+  vwap?: { price: number; diff: number; session: string } | null;
+  ctx?: { session: string; mins_to_close?: number } | null;
+}
+
+export function compactParts(st: CompactSource): string[] {
+  const out: string[] = [];
+  if (st.range != null) {
+    const ratio = st.range_ratio != null ? `（${st.range_ratio.toFixed(2)}× 近 20 日）` : "";
+    out.push(st.in_session ? `日盤振幅 ${st.range} 點${ratio}` : `今日日盤振幅 ${st.range} 點（已收）`);
+  }
+  if (st.book && st.book.spread != null && st.book.age <= 10) out.push(`價差 ${st.book.spread} 點`);
+  if (st.vwap) out.push(`${SESSION_TEXT[st.vwap.session] ?? st.vwap.session}均價 ${price(st.vwap.price)}（現價 ${signed(st.vwap.diff, 1)}）`);
+  const c = st.ctx;
+  if (c && (c.session === "day" || c.session === "night") && c.mins_to_close != null) out.push(`距${SESSION_TEXT[c.session]}收盤 ${minutesText(c.mins_to_close)}`);
+  return out;
+}

@@ -32,16 +32,16 @@ export const COLOR: Record<string, string> = {
   month: "#ffab91", last_month: "#ff7043", d20: "#f48fb1", d60: "#ce93d8", d250: "#ef9a9a",
 };
 
-export interface LevelPrefs { open: boolean; sel: string[] }
+export interface LevelPrefs { open: boolean; sel: string[]; all: boolean }   // all＝表格列出全部期間（預設只列有勾的，手機上不會把下單面板推太遠）
 
 /** localStorage 的字串 → 設定；壞掉、不認得的 key 丟掉，沒有就用預設。 */
 export function parsePrefs(raw: string | null): LevelPrefs {
-  const base = { open: true, sel: [...DEFAULT_SELECTED] };
+  const base = { open: true, sel: [...DEFAULT_SELECTED], all: false };
   if (!raw) return base;
   try {
     const o = JSON.parse(raw);
     const sel = Array.isArray(o?.sel) ? o.sel.filter((k: unknown) => typeof k === "string" && (LEVEL_KEYS as readonly string[]).includes(k)) : base.sel;
-    return { open: typeof o?.open === "boolean" ? o.open : true, sel: Array.from(new Set(sel as string[])) };
+    return { open: typeof o?.open === "boolean" ? o.open : true, sel: Array.from(new Set(sel as string[])), all: o?.all === true };
   } catch {
     return base;
   }

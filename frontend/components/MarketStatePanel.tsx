@@ -13,6 +13,7 @@ export const STATE_TEXT: Record<string, string> = {
   TREND: "趨勢", REVERT: "均值回歸", UNCLEAR: "不明確", IV_LOW: "IV 偏低", IV_HIGH: "IV 偏高",
 };
 const NOTE_COLS = ["判斷依據", "備註"];
+export const JOURNAL_SHOW = 3;                // 日誌預設只列最近幾天（按「顯示全部」看 14 天）
 const PHASE_TEXT: Record<string, string> = { early: "預算", pre: "盤前判斷", manual: "手動重算" };
 const INPUT =
   "bg-[#0d0d14] border border-[#1e1e3a] rounded px-2 py-1 text-[11px] font-mono text-[#e0e0f0] " +
@@ -136,6 +137,8 @@ export default function MarketStatePanel() {
   const cols = ["日期", "Hurst", "IV%分位", "狀態", ...(showScalp ? ["scalp", "結果"] : []), "判斷依據", "備註"];
   const today = new Date().toLocaleDateString("sv");     // YYYY-MM-DD（本機時區）
   const [expanded, setExpanded] = useState<string | null>(null);   // 窄螢幕：點了哪一列（展開判斷依據／備註的輸入框）
+  const [allDays, setAllDays] = useState(false);                   // 日誌預設只列最近 JOURNAL_SHOW 天（2026-12-23：14 列空白輸入框佔掉大半頁）
+  const shown = allDays ? rows : rows.slice(0, JOURNAL_SHOW);
 
   return (
     <div className="lg:col-span-2 bg-[#141420] rounded-xl border border-[#1e1e3a] p-5 space-y-4">
@@ -274,7 +277,7 @@ export default function MarketStatePanel() {
             {rows.length === 0 && (
               <tr><td colSpan={cols.length} className="px-1.5 py-2 text-[#404060]">尚無日誌（每個交易日盤前自動產生）</td></tr>
             )}
-            {rows.map((r) => (
+            {shown.map((r) => (
               <Fragment key={r.date}>
               <tr className="border-t border-[#1e1e3a] sm:cursor-default cursor-pointer" onClick={() => setExpanded((x) => (x === r.date ? null : r.date))}>
                 <td className="px-1.5 py-1 whitespace-nowrap text-[#a0a0c0]">{r.date.slice(5)}{(draftOf(r).basis || draftOf(r).notes) && <span className="sm:hidden text-[#3b82f6]" title="有判斷依據或備註"> ✎</span>}</td>
@@ -330,6 +333,11 @@ export default function MarketStatePanel() {
           </tbody>
         </table>
       </div>
+      {rows.length > JOURNAL_SHOW && (
+        <button type="button" onClick={() => setAllDays((x) => !x)} aria-expanded={allDays} className="text-[11px] text-[#4fc3f7] hover:underline">
+          {allDays ? `只看最近 ${JOURNAL_SHOW} 天` : `顯示全部 ${rows.length} 天`}
+        </button>
+      )}
 
       {/* ── 驗證統計 ─────────────────────────────────────────── */}
       {stats && (stats.by_state.length > 0 || stats.by_iv.length > 0) && (

@@ -1345,6 +1345,18 @@ def test_intel_source_reads_visible_rows_and_hands_over_when_stale(tmp_path):
     assert pm.fetch_intel("sox", date(2026, 10, 19), path=p, now=NOW_TPE)[0].date == date(2026, 10, 19)                                       # since 之前的不給
 
 
+def test_intel_source_uses_the_yahoo_backup_series_when_nasdaq_is_stale(tmp_path):
+    t = NOW_TPE.timestamp()
+    p = _intel_db(tmp_path, [("nasdaq", "SOX.close", "2026-10-15", 100.0, t - 90000), ("nasdaq", "SOX.close", "2026-10-16", 101.0, t - 50000),
+                             ("yahoo", "SOX.close", "2026-10-16", 101.5, t - 50000), ("yahoo", "SOX.close", "2026-10-19", 96.0, t - 3600),
+                             ("nasdaq", "TSM.close", "2026-10-16", 400.0, t - 50000), ("yahoo", "TSM.close", "2026-10-16", 401.0, t - 50000)])
+    bars = pm.fetch_intel("sox", date(2026, 10, 1), path=p, now=NOW_TPE)
+    assert [(b.date, b.close) for b in bars] == [(date(2026, 10, 16), 101.5), (date(2026, 10, 19), 96.0)]      # 整條用 Yahoo（報酬用同一個來源）
+    with pytest.raises(SourceError) as e:
+        pm.fetch_intel("tsm", date(2026, 10, 1), path=p, now=NOW_TPE)                                         # 兩條都只到 10/16：還是 stale，交給下一個來源
+    assert e.value.kind == "stale"
+
+
 def test_intel_source_comes_first_by_default_and_falls_back_to_direct_sources(tmp_path, monkeypatch):
     monkeypatch.delenv("PREMARKET_SOURCES", raising=False)
     calls = []

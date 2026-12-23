@@ -166,7 +166,16 @@ export default function TradesPanel() {
         </div>
       )}
 
+      {/* 空手又沒委託（最常見的狀態）：兩個標題合成一行，不佔兩塊（2026-12-23） */}
+      {watches.length === 0 && trades.length === 0 && (
+        <div className="flex items-baseline gap-3 flex-wrap">
+          <h2 className="text-xs font-semibold text-[#7070a0] uppercase tracking-widest">停損監控・委託</h2>
+          <span className="text-xs text-[#404060]">沒有監控中的部位，今天也沒有委託</span>
+        </div>
+      )}
+
       {/* ── 停損停利監控 ─────────────────────────────── */}
+      {(watches.length > 0 || trades.length > 0) && (
       <div>
         <div className="flex items-baseline gap-3 mb-2">
           <h2 className="text-xs font-semibold text-[#7070a0] uppercase tracking-widest">停損停利監控</h2>
@@ -197,7 +206,10 @@ export default function TradesPanel() {
         )}
       </div>
 
+      )}
+
       {/* ── 委託紀錄 ─────────────────────────────────── */}
+      {(watches.length > 0 || trades.length > 0) && (
       <div>
         <div className="flex items-baseline gap-3 mb-2">
           <h2 className="text-xs font-semibold text-[#7070a0] uppercase tracking-widest">委託紀錄</h2>
@@ -258,6 +270,7 @@ export default function TradesPanel() {
           </div>
         )}
       </div>
+      )}
 
     </div>
   );
