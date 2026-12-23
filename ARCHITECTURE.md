@@ -332,6 +332,7 @@ kill -USR1 <pid>   # 所有 thread 的 Python 堆疊會印到 app log
 > `POST /api/market/refresh` 有策略執行中時預設回 409（`?force=true` 才強制）。
 
 ### 中長期趨勢與參考進場訊號（發現 83、84）
+- **趨勢 × 時段**（發現 89，`core/trend_session_study.py`、`data/trend_session_result.json`，離線、只跑一次）：先看三取二、再順勢做日盤，兩邊扣成本都是賠的（H1 −6.3 點 t −1.1、H2 −4.7 點）；過夜的順風在偏多時較大但沒過（+19.8 點 t 1.2）。描述：「偏多才留倉過夜」夏普 0.99、最大回落 −7,783 點（每晚留倉 0.80／−26,474），改善主要來自避開 2008；最差一晚 −3,527 點，1 口要約 35 萬權益。執行：13:40～13:45 進、隔天 08:45～09:00 出。趨勢日期用 s1＝前一日收盤（日盤）、s2＝前兩日收盤（過夜，收盤前就要決定）。
 
 - **後端恢復通知**（`core/outage_notice.py`，發現 86）：`data/heartbeat_<live|sim>.json`（時間戳＋`clean`）；啟動時 `check_recovery`、迴圈內 `GAP_NOTIFY_SEC`（10 分鐘）偵測睡眠／凍結；正常關閉 `mark_clean()`（main.py lifespan）。
 
